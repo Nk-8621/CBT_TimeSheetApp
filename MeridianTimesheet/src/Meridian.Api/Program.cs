@@ -97,6 +97,23 @@ app.UseMiddleware<ExceptionHandlingMiddleware>();
 app.UseCors("Frontend");
 app.UseAuthentication();
 app.UseAuthorization();
+
+// ---- ACT AS (testing, Nov 2026) ----
+// Every request made while an admin acts as another employee is written to
+// the server log with the real person, so it is always known who really did
+// what. Only active when "Testing": { "ActAsEnabled": true } is set.
+app.Use(async (context, next) =>
+{
+	await next();
+	if (!context.Request.Headers.ContainsKey(CurrentUserService.ActAsHeader)) return;
+	var currentUser = context.RequestServices.GetRequiredService<ICurrentUserService>();
+	var logger = context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("ActAs");
+	logger.LogWarning("ACT AS: {RealEmployee} as {ActedAs} - {Method} {Path} -> {Status}",
+		currentUser.RealEmployeeCode ?? "(unknown)",
+		currentUser.IsActingAs ? currentUser.EmployeeCode : $"REFUSED {context.Request.Headers[CurrentUserService.ActAsHeader]}",
+		context.Request.Method, context.Request.Path, context.Response.StatusCode);
+});
+
 app.MapControllers();
 
 app.Run();

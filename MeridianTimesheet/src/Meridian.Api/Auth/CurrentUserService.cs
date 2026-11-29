@@ -1,6 +1,7 @@
 using Meridian.Application.Interfaces.Repositories;
 using Meridian.Application.Interfaces.Services;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using System.Security.Claims;
 
 namespace Meridian.Api.Auth;
@@ -21,17 +22,58 @@ namespace Meridian.Api.Auth;
 /// </summary>
 public class CurrentUserService : ICurrentUserService
 {
-    private readonly Lazy<string?> _employeeCode;
+    /// <summary>ACT AS (testing): header the frontend sends while an admin uses
+    /// the app as another employee.</summary>
+    public const string ActAsHeader = "X-Act-As-Employee";
+
+    /// <summary>ACT AS (testing): appsettings switch. Off unless
+    /// "Testing": { "ActAsEnabled": true } is set on the server.</summary>
+    public const string ActAsSetting = "Testing:ActAsEnabled";
+
+    private readonly Lazy<string?> _realEmployeeCode;
+    private readonly Lazy<(string? Code, bool Acting)> _effective;
     private readonly Lazy<bool> _isAdmin;
 
-    public CurrentUserService(IHttpContextAccessor httpContextAccessor, IEmployeeRepository employeeRepository)
+    public CurrentUserService(IHttpContextAccessor httpContextAccessor, IEmployeeRepository employeeRepository, IConfiguration configuration)
     {
-        _employeeCode = new Lazy<string?>(() => ResolveEmployeeCode(httpContextAccessor, employeeRepository));
-        _isAdmin = new Lazy<bool>(() => ResolveIsAdmin(employeeRepository));
+        _realEmployeeCode = new Lazy<string?>(() => ResolveEmployeeCode(httpContextAccessor, employeeRepository));
+        _effective = new Lazy<(string?, bool)>(() => ResolveEffective(httpContextAccessor, employeeRepository, configuration));
+        _isAdmin = new Lazy<bool>(() => ResolveIsAdmin(employeeRepository, EmployeeCode));
     }
 
-    public string? EmployeeCode => _employeeCode.Value;
+    /// <summary>Who the app acts for: the signed-in employee, or - while an admin
+    /// is acting as someone - that employee, with exactly their own rights.</summary>
+    public string? EmployeeCode => _effective.Value.Code;
     public bool IsAdmin => _isAdmin.Value;
+    public string? RealEmployeeCode => _realEmployeeCode.Value;
+    public bool IsActingAs => _effective.Value.Acting;
+
+    /// <summary>True when the server allows Act as at all.</summary>
+    public static bool IsActAsEnabled(IConfiguration configuration) =>
+        configuration.GetValue<bool>(ActAsSetting);
+
+    /// <summary>True when this signed-in (real) employee may act as others:
+    /// the switch is on and they hold the ADMIN role.</summary>
+    public bool CanActAs(IEmployeeRepository employeeRepository, IConfiguration configuration) =>
+        IsActAsEnabled(configuration) && ResolveIsAdmin(employeeRepository, RealEmployeeCode);
+
+    private (string? Code, bool Acting) ResolveEffective(IHttpContextAccessor accessor, IEmployeeRepository employeeRepository, IConfiguration configuration)
+    {
+        var real = RealEmployeeCode;
+        var requested = accessor.HttpContext?.Request.Headers[ActAsHeader].ToString()?.Trim();
+        if (string.IsNullOrEmpty(requested)) return (real, false);
+        if (real is null) return (null, false);
+        if (string.Equals(requested, real, StringComparison.OrdinalIgnoreCase)) return (real, false);
+
+        // Asked to act as someone else: only an ADMIN, only with the switch on,
+        // only as an active employee. Anything else is refused outright (the
+        // request is treated as unrecognised -> 401) rather than silently
+        // carrying on as the admin, so a test never runs as the wrong person.
+        if (!CanActAs(employeeRepository, configuration)) return (null, false);
+        var target = employeeRepository.GetByCodeAsync(requested).GetAwaiter().GetResult();
+        if (target is null || !target.IsActive) return (null, false);
+        return (target.EmployeeCode, true);
+    }
 
     private static string? ResolveEmployeeCode(IHttpContextAccessor accessor, IEmployeeRepository employeeRepository)
     {
@@ -70,10 +112,10 @@ public class CurrentUserService : ICurrentUserService
         return matchedByEmail.EmployeeCode;
     }
 
-    private bool ResolveIsAdmin(IEmployeeRepository employeeRepository)
+    private static bool ResolveIsAdmin(IEmployeeRepository employeeRepository, string? employeeCode)
     {
-        if (EmployeeCode is null) return false;
-        var employee = employeeRepository.GetByCodeAsync(EmployeeCode).GetAwaiter().GetResult();
+        if (employeeCode is null) return false;
+        var employee = employeeRepository.GetByCodeAsync(employeeCode).GetAwaiter().GetResult();
         if (employee is null) return false;
         return employeeRepository.HasRoleAsync(employee.EmployeeId, "ADMIN").GetAwaiter().GetResult();
     }

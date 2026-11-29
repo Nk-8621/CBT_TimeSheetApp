@@ -13,4 +13,12 @@ public interface ICurrentUserService
     /// <summary>True if the caller holds the ADMIN product-access role — allowed to
     /// act on behalf of others for support/setup purposes.</summary>
     bool IsAdmin { get; }
+
+    /// <summary>ACT AS (testing, Nov 2026): the employee who really signed in
+    /// with Microsoft. Same as EmployeeCode unless an admin is acting as
+    /// someone else; then EmployeeCode/IsAdmin describe the person acted as.</summary>
+    string? RealEmployeeCode { get; }
+
+    /// <summary>True while an admin is using the app as another employee.</summary>
+    bool IsActingAs { get; }
 }
