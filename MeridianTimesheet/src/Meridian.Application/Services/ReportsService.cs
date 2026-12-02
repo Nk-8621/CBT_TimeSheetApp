@@ -9,7 +9,8 @@ public class ReportsService(
 	ITimeEntryRepository timeEntryRepository,
 	IMasterDataRepository masterDataRepository,
 	IWeekRecordRepository weekRecordRepository,
-	IEmployeeRepository employeeRepository) : IReportsService
+	IEmployeeRepository employeeRepository,
+	IUserStoryRepository userStoryRepository) : IReportsService
 {
 	// Matches the original wireframe's STATSETS exactly.
 	private static readonly Dictionary<string, WeekStatus[]> StatusSets = new()
@@ -32,6 +33,99 @@ public class ReportsService(
 			total += hoursByDay[i];
 		}
 		return total;
+	}
+
+	/// <summary>REPORT TASK DETAILS (Dec 2026): every task line behind the
+	/// report, for the "Task details" sheet of the download. Uses exactly the
+	/// same filters as GetSummaryAsync below (same loop, same skips), so the
+	/// sheet's total matches the other sheets. GetSummaryAsync is unchanged.</summary>
+	public async Task<IReadOnlyList<ReportTaskLineDto>> GetTaskDetailsAsync(
+		IReadOnlyList<int> employeeIds, DateOnly weekFrom, DateOnly weekTo, int? departmentId, string approvalStatus,
+		CancellationToken ct = default, DateOnly? fromDate = null, DateOnly? toDate = null)
+	{
+		var statusSet = StatusSets.TryGetValue(approvalStatus, out var s) ? s : StatusSets["all"];
+
+		var deptById = (await masterDataRepository.GetDepartmentsAsync(ct)).ToDictionary(d => d.DepartmentId);
+		var accountById = (await masterDataRepository.GetAccountsAsync(ct)).ToDictionary(a => a.AccountId);
+		var projectById = (await masterDataRepository.GetProjectsAsync(ct)).ToDictionary(p => p.ProjectId);
+		var moduleById = (await masterDataRepository.GetModulesAsync(ct: ct)).ToDictionary(m => m.ModuleId);
+		var taskById = (await masterDataRepository.GetTasksAsync(ct: ct)).ToDictionary(t => t.TaskId);
+		var employeeById = (await employeeRepository.GetAllAsync(ct)).ToDictionary(e => e.EmployeeId);
+
+		var rangeEntries = await timeEntryRepository.GetForEmployeesAsync(employeeIds, weekFrom, weekTo, ct);
+		var entriesByEmployeeWeek = rangeEntries.ToLookup(e => (e.EmployeeId, e.WeekStartDate));
+		var rangeWeekRecords = await weekRecordRepository.GetForEmployeesAsync(employeeIds, weekFrom, weekTo, ct);
+		var statusByEmployeeWeek = rangeWeekRecords.ToDictionary(w => (w.EmployeeId, w.WeekStartDate), w => w.Status);
+		var storyNames = await userStoryRepository.GetNamesAsync(
+			rangeEntries.Where(e => e.UserStoryId is not null).Select(e => e.UserStoryId!.Value).Distinct().ToList(), ct);
+
+		var lines = new List<ReportTaskLineDto>();
+		foreach (var employeeId in employeeIds)
+		{
+			for (var week = weekFrom; week <= weekTo; week = week.AddDays(7))
+			{
+				var status = statusByEmployeeWeek.TryGetValue((employeeId, week), out var recordedStatus) ? recordedStatus : WeekStatus.Draft;
+				if (!statusSet.Contains(status)) continue;
+
+				foreach (var entry in entriesByEmployeeWeek[(employeeId, week)])
+				{
+					// Only the days inside the report's dates (same as the summary).
+					var hoursByDay = entry.HoursByDay.ToArray();
+					if (fromDate is not null || toDate is not null)
+						for (var i = 0; i < hoursByDay.Length; i++)
+						{
+							var day = week.AddDays(i);
+							if ((fromDate is DateOnly from && day < from) || (toDate is DateOnly to && day > to)) hoursByDay[i] = 0;
+						}
+					var hours = hoursByDay.Sum();
+					if (hours == 0) continue;
+					if (!projectById.TryGetValue(entry.ProjectId, out var project)) continue;
+					if (!accountById.TryGetValue(project.AccountId, out var account)) continue;
+					if (departmentId is int filterDept && account.DepartmentId != filterDept) continue;
+
+					employeeById.TryGetValue(employeeId, out var employee);
+					var storyName = entry.UserStoryId is int sid && storyNames.TryGetValue(sid, out var n) ? n : "";
+					// Story lines keep the task name in Note; older lines use Module > Task (+ note).
+					string taskText;
+					if (entry.UserStoryId is not null) taskText = entry.Note ?? "";
+					else
+					{
+						var taskName = taskById.TryGetValue(entry.TaskId, out var t) ? t.Name : "";
+						var moduleName = moduleById.TryGetValue(entry.ModuleId, out var m) ? m.Name : "";
+						taskText = string.Join(" › ", new[] { moduleName, taskName }.Where(x => !string.IsNullOrWhiteSpace(x)));
+						if (!string.IsNullOrWhiteSpace(entry.Note)) taskText = taskText.Length > 0 ? $"{taskText} - {entry.Note}" : entry.Note;
+					}
+
+					lines.Add(new ReportTaskLineDto(
+						week,
+						employee?.EmployeeCode ?? "",
+						employee?.FullName ?? "",
+						employee?.Designation ?? "",
+						deptById.TryGetValue(account.DepartmentId, out var d) ? d.Name : "",
+						account.Name,
+						project.Code,
+						project.Name,
+						storyName,
+						taskText,
+						entry.Classification switch { "Billable" => "Billable", "PartialBillable" => "Partial billable", _ => "Non-billable" },
+						hoursByDay,
+						hours,
+						status switch
+						{
+							WeekStatus.PendingL1 => "Pending Level 1",
+							WeekStatus.PendingL2 => "Pending Level 2",
+							WeekStatus.Approved => "Approved",
+							WeekStatus.Rejected => "Returned",
+							_ => "Draft",
+						}));
+				}
+			}
+		}
+
+		return lines
+			.OrderBy(l => l.EmployeeName).ThenBy(l => l.WeekStartDate)
+			.ThenBy(l => l.CustomerName).ThenBy(l => l.ProjectName).ThenBy(l => l.UserStory).ThenBy(l => l.Task)
+			.ToList();
 	}
 
 	private record Contribution(int DeptId, int AccountId, int ProjectId, int ModuleId, int TaskId, int EmployeeId, string Classification, decimal Hours);

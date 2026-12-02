@@ -25,7 +25,8 @@ public static class ReportsExcelBuilder
 		string department,
 		string timesheetStatus,
 		string generatedBy,
-		DateTime generatedOn)
+		DateTime generatedOn,
+		IReadOnlyList<ReportTaskLineDto>? taskLines = null)
 	{
 		using var workbook = new XLWorkbook();
 
@@ -33,6 +34,7 @@ public static class ReportsExcelBuilder
 		AddRollupSheet(workbook, "Department-wise", "Department", summary.DepartmentWise);
 		AddRollupSheet(workbook, "Customer-Internal", "Customer / Internal", summary.AccountWise);
 		AddRollupSheet(workbook, "Project-wise", "Project", summary.ProjectWise);
+		if (taskLines is not null) AddTaskDetailsSheet(workbook, taskLines); // REPORT TASK DETAILS (Dec 2026)
 
 		using var stream = new MemoryStream();
 		workbook.SaveAs(stream);
@@ -158,6 +160,60 @@ public static class ReportsExcelBuilder
 			rows.Sum(r => r.NonBillableHours),
 			0);
 		WriteHourColumns(sheet, row, totals);
+		StyleRow(sheet, row, headers.Length, bold: true, fill: TotalFill);
+
+		sheet.SheetView.FreezeRows(1);
+		if (lastDataRow > 1)
+			sheet.Range(1, 1, lastDataRow, headers.Length).SetAutoFilter();
+	}
+
+	/// <summary>REPORT TASK DETAILS (Dec 2026): one row per task line per week.
+	/// Day columns show only the days inside the report's dates.</summary>
+	private static void AddTaskDetailsSheet(XLWorkbook workbook, IReadOnlyList<ReportTaskLineDto> lines)
+	{
+		var sheet = workbook.Worksheets.Add("Task details");
+		var headers = new[]
+		{
+			"Week", "Emp code", "Employee", "Designation", "Department", "Customer / Internal", "Project code", "Project",
+			"User story", "Task", "Type", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun", "Total H", "Week status",
+		};
+		WriteHeader(sheet, 1, headers);
+		var widths = new double[] { 12, 10, 26, 26, 16, 24, 12, 28, 34, 40, 14, 6, 6, 6, 6, 6, 6, 6, 9, 16 };
+		for (var col = 1; col <= widths.Length; col++)
+			sheet.Column(col).Width = widths[col - 1];
+
+		var row = 1;
+		foreach (var line in lines)
+		{
+			row++;
+			sheet.Cell(row, 1).Value = line.WeekStartDate.ToDateTime(TimeOnly.MinValue);
+			sheet.Cell(row, 1).Style.DateFormat.Format = "dd-MMM-yyyy";
+			sheet.Cell(row, 2).Value = line.EmployeeCode;
+			sheet.Cell(row, 3).Value = line.EmployeeName;
+			sheet.Cell(row, 4).Value = line.Designation;
+			sheet.Cell(row, 5).Value = line.Department;
+			sheet.Cell(row, 6).Value = line.CustomerName;
+			sheet.Cell(row, 7).Value = line.ProjectCode;
+			sheet.Cell(row, 8).Value = line.ProjectName;
+			sheet.Cell(row, 9).Value = line.UserStory;
+			sheet.Cell(row, 10).Value = line.Task;
+			sheet.Cell(row, 11).Value = line.Classification;
+			for (var i = 0; i < 7; i++)
+			{
+				var h = i < line.HoursByDay.Length ? line.HoursByDay[i] : 0;
+				if (h != 0) SetHours(sheet.Cell(row, 12 + i), h);
+			}
+			SetHours(sheet.Cell(row, 19), line.TotalHours);
+			sheet.Cell(row, 20).Value = line.WeekStatus;
+			StyleRow(sheet, row, headers.Length, bold: false, fill: null);
+		}
+		var lastDataRow = row;
+
+		row++;
+		sheet.Cell(row, 1).Value = "Total";
+		for (var i = 0; i < 7; i++)
+			SetHours(sheet.Cell(row, 12 + i), lines.Sum(l => i < l.HoursByDay.Length ? l.HoursByDay[i] : 0));
+		SetHours(sheet.Cell(row, 19), lines.Sum(l => l.TotalHours));
 		StyleRow(sheet, row, headers.Length, bold: true, fill: TotalFill);
 
 		sheet.SheetView.FreezeRows(1);

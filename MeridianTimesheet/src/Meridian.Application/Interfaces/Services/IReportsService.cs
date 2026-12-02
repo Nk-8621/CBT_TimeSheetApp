@@ -30,4 +30,17 @@ public interface IReportsService
 		// between them are counted. To revert: remove these two parameters.
 		DateOnly? fromDate = null,
 		DateOnly? toDate = null);
+
+	/// <summary>REPORT TASK DETAILS (Dec 2026): every task line behind the
+	/// report, with exactly the same filters as GetSummaryAsync (employees,
+	/// weeks, exact dates, department of the customer, approval status).</summary>
+	Task<IReadOnlyList<ReportTaskLineDto>> GetTaskDetailsAsync(
+		IReadOnlyList<int> employeeIds,
+		DateOnly weekFrom,
+		DateOnly weekTo,
+		int? departmentId,
+		string approvalStatus,
+		CancellationToken ct = default,
+		DateOnly? fromDate = null,
+		DateOnly? toDate = null);
 }

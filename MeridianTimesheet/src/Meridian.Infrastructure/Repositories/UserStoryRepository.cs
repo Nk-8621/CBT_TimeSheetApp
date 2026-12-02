@@ -14,6 +14,13 @@ public class UserStoryRepository(MeridianDbContext db) : IUserStoryRepository
 			.OrderByDescending(s => s.CreatedAt)
 			.ToListAsync(ct);
 
+	public async Task<Dictionary<int, string>> GetNamesAsync(IReadOnlyCollection<int> userStoryIds, CancellationToken ct = default) =>
+		userStoryIds.Count == 0
+			? new Dictionary<int, string>()
+			: await db.UserStories.AsNoTracking()
+				.Where(s => userStoryIds.Contains(s.UserStoryId))
+				.ToDictionaryAsync(s => s.UserStoryId, s => s.Name, ct);
+
 	public Task<UserStory?> GetByIdAsync(int userStoryId, CancellationToken ct = default) =>
 		db.UserStories
 			.Include(s => s.Project)

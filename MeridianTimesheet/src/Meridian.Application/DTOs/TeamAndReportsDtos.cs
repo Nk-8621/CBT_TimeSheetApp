@@ -49,6 +49,25 @@ public record ReportRollupRowDto(
 /// <summary>The full Reports screen payload — top KPIs plus all five rollup
 /// views computed once from the same filtered dataset, so switching tabs on
 /// the frontend doesn't need a fresh request.</summary>
+/// <summary>REPORT TASK DETAILS (Dec 2026): one task line of one week, for the
+/// "Task details" sheet of the report download. Hours are only the days inside
+/// the report's dates (other days are 0), so Total matches the other sheets.</summary>
+public record ReportTaskLineDto(
+	DateOnly WeekStartDate,
+	string EmployeeCode,
+	string EmployeeName,
+	string Designation,
+	string Department,
+	string CustomerName,
+	string ProjectCode,
+	string ProjectName,
+	string UserStory,
+	string Task,
+	string Classification,
+	decimal[] HoursByDay,
+	decimal TotalHours,
+	string WeekStatus);
+
 public record ReportsSummaryDto(
 	decimal ActualHours,
 	decimal BillableHours,

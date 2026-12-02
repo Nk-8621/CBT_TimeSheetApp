@@ -87,7 +87,10 @@ public class ReportsController(IReportsService reportsService, IEmployeeService 
 		var me = await employeeService.GetByCodeAsync(currentUser.EmployeeCode, ct);
 		var generatedBy = me?.FullName ?? currentUser.EmployeeCode;
 
-		var bytes = ReportsExcelBuilder.Build(summary, period, departmentName, statusLabel, generatedBy, DateTime.Now);
+		// REPORT TASK DETAILS (Dec 2026): the task lines behind the same report.
+		var taskLines = await reportsService.GetTaskDetailsAsync(employeeIds, weekFrom, weekTo, departmentId, approvalStatus, ct, from, to);
+
+		var bytes = ReportsExcelBuilder.Build(summary, period, departmentName, statusLabel, generatedBy, DateTime.Now, taskLines);
 		var fileName = $"Hours-Report-{fromDate:yyyy-MM-dd}-to-{toDate:yyyy-MM-dd}.xlsx";
 		return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
 	}
