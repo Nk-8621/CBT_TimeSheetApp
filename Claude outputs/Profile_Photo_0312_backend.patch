@@ -1,0 +1,230 @@
+diff --git a/MeridianTimesheet/src/Meridian.Api/Controllers/ProfilePhotosController.cs b/MeridianTimesheet/src/Meridian.Api/Controllers/ProfilePhotosController.cs
+new file mode 100644
+index 0000000..99d82ef
+--- /dev/null
++++ b/MeridianTimesheet/src/Meridian.Api/Controllers/ProfilePhotosController.cs
+@@ -0,0 +1,57 @@
++using Meridian.Application.Interfaces.Repositories;
++using Meridian.Application.Interfaces.Services;
++using Microsoft.AspNetCore.Authorization;
++using Microsoft.AspNetCore.Mvc;
++
++namespace Meridian.Api.Controllers;
++
++/// <summary>PROFILE PHOTOS (Dec 2026). Anyone signed in can see a photo; an
++/// employee can change or remove their own; an Admin can do it for anyone.
++///   GET    api/profile-photos/{code}   -> the image (404 if none)
++///   PUT    api/profile-photos/{code}   -> upload (multipart, field "file")
++///   DELETE api/profile-photos/{code}   -> remove</summary>
++[ApiController]
++[Route("api/profile-photos")]
++[Authorize]
++public class ProfilePhotosController(
++	IProfilePhotoStore photoStore,
++	IEmployeeRepository employeeRepository,
++	ICurrentUserService currentUser) : MeridianControllerBase(currentUser)
++{
++	[HttpGet("{employeeCode}")]
++	public async Task<IActionResult> Get(string employeeCode, CancellationToken ct)
++	{
++		if (CurrentUser.EmployeeCode is null) return Unauthorized();
++		var photo = await photoStore.GetAsync(employeeCode, ct);
++		if (photo is null) return NotFound();
++		Response.Headers.CacheControl = "private, no-cache";
++		Response.Headers.LastModified = photo.LastModifiedUtc.ToString("R");
++		return File(photo.Content, photo.ContentType);
++	}
++
++	[HttpPut("{employeeCode}")]
++	[RequestSizeLimit(5 * 1024 * 1024)]
++	public async Task<IActionResult> Upload(string employeeCode, IFormFile file, CancellationToken ct)
++	{
++		var denied = EnsureSelfOrAdmin(employeeCode);
++		if (denied is not null) return denied;
++		var employee = await employeeRepository.GetByCodeAsync(employeeCode, ct);
++		if (employee is null) return NotFound(new { title = "Employee not found." });
++		if (file is null) return BadRequest(new { title = "No photo was uploaded." });
++
++		await using var stream = file.OpenReadStream();
++		await photoStore.SaveAsync(employee.EmployeeCode, stream, file.Length, ct);
++		return NoContent();
++	}
++
++	[HttpDelete("{employeeCode}")]
++	public async Task<IActionResult> Delete(string employeeCode, CancellationToken ct)
++	{
++		var denied = EnsureSelfOrAdmin(employeeCode);
++		if (denied is not null) return denied;
++		var employee = await employeeRepository.GetByCodeAsync(employeeCode, ct);
++		if (employee is null) return NotFound(new { title = "Employee not found." });
++		await photoStore.DeleteAsync(employee.EmployeeCode, ct);
++		return NoContent();
++	}
++}
+diff --git a/MeridianTimesheet/src/Meridian.Api/Program.cs b/MeridianTimesheet/src/Meridian.Api/Program.cs
+index f00e237..d16c8fd 100644
+--- a/MeridianTimesheet/src/Meridian.Api/Program.cs
++++ b/MeridianTimesheet/src/Meridian.Api/Program.cs
+@@ -32,6 +32,11 @@ builder.Services.AddScoped<IWeekOffService, WeekOffService>(); // WEEK OFFS (Nov
+ 
+ builder.Services.AddScoped<ITimesheetExcelImportService, TimesheetExcelImportService>();
+ 
++// ---- PROFILE PHOTOS (Dec 2026) ----
++// Photos are files in a folder OUTSIDE the app (ProfilePhotos:Folder), so
++// deployments and branch switches never touch them.
++builder.Services.AddSingleton(builder.Configuration.GetSection("ProfilePhotos").Get<Meridian.Infrastructure.Photos.ProfilePhotoSettings>() ?? new Meridian.Infrastructure.Photos.ProfilePhotoSettings());
++
+ builder.Services.AddInfrastructure(builder.Configuration);
+ 
+ builder.Services.AddHttpContextAccessor();
+diff --git a/MeridianTimesheet/src/Meridian.Api/appsettings.json b/MeridianTimesheet/src/Meridian.Api/appsettings.json
+index f498de8..c363af5 100644
+--- a/MeridianTimesheet/src/Meridian.Api/appsettings.json
++++ b/MeridianTimesheet/src/Meridian.Api/appsettings.json
+@@ -20,6 +20,11 @@
+     "AppId": "f2d17e97-ebc7-4491-8e9f-52f2f57d02e4"
+   },
+ 
++  "ProfilePhotos": {
++    "Folder": "C:\\TimesheetData\\ProfilePhotos",
++    "MaxBytes": 2097152
++  },
++
+   "Cors": {
+     "AllowedOrigins": [ "http://localhost:5173" ]
+   }
+diff --git a/MeridianTimesheet/src/Meridian.Application/Interfaces/Services/IProfilePhotoStore.cs b/MeridianTimesheet/src/Meridian.Application/Interfaces/Services/IProfilePhotoStore.cs
+new file mode 100644
+index 0000000..7a99115
+--- /dev/null
++++ b/MeridianTimesheet/src/Meridian.Application/Interfaces/Services/IProfilePhotoStore.cs
+@@ -0,0 +1,18 @@
++namespace Meridian.Application.Interfaces.Services;
++
++/// <summary>PROFILE PHOTOS (Dec 2026): employees' own photos, kept as files in
++/// a folder OUTSIDE the application (ProfilePhotos:Folder in appsettings.json),
++/// so deployments and branch switches never touch them.</summary>
++public interface IProfilePhotoStore
++{
++	/// <summary>The photo of this employee, or null if none was uploaded.</summary>
++	Task<ProfilePhoto?> GetAsync(string employeeCode, CancellationToken ct = default);
++
++	/// <summary>Saves (or replaces) the photo. Throws BusinessRuleException for a bad file.</summary>
++	Task SaveAsync(string employeeCode, Stream content, long length, CancellationToken ct = default);
++
++	/// <summary>Removes the photo; does nothing if there is none.</summary>
++	Task DeleteAsync(string employeeCode, CancellationToken ct = default);
++}
++
++public record ProfilePhoto(byte[] Content, string ContentType, DateTime LastModifiedUtc);
+diff --git a/MeridianTimesheet/src/Meridian.Infrastructure/DependencyInjection.cs b/MeridianTimesheet/src/Meridian.Infrastructure/DependencyInjection.cs
+index f183c5c..a4af807 100644
+--- a/MeridianTimesheet/src/Meridian.Infrastructure/DependencyInjection.cs
++++ b/MeridianTimesheet/src/Meridian.Infrastructure/DependencyInjection.cs
+@@ -31,6 +31,9 @@ public static class DependencyInjection
+ 		services.AddScoped<IUserStoryRepository, UserStoryRepository>();
+ 		services.AddScoped<IEmployeeWeekOffRepository, EmployeeWeekOffRepository>();
+ 
++		// PROFILE PHOTOS (Dec 2026): ProfilePhotoSettings is registered in Program.cs
++		services.AddSingleton<Meridian.Application.Interfaces.Services.IProfilePhotoStore, Meridian.Infrastructure.Photos.FileProfilePhotoStore>();
++
+ 		return services;
+     }
+ }
+diff --git a/MeridianTimesheet/src/Meridian.Infrastructure/Photos/FileProfilePhotoStore.cs b/MeridianTimesheet/src/Meridian.Infrastructure/Photos/FileProfilePhotoStore.cs
+new file mode 100644
+index 0000000..2a1f0c6
+--- /dev/null
++++ b/MeridianTimesheet/src/Meridian.Infrastructure/Photos/FileProfilePhotoStore.cs
+@@ -0,0 +1,91 @@
++using Meridian.Application.Exceptions;
++using Meridian.Application.Interfaces.Services;
++
++namespace Meridian.Infrastructure.Photos;
++
++/// <summary>PROFILE PHOTOS (Dec 2026): "ProfilePhotos" section of appsettings.json.</summary>
++public class ProfilePhotoSettings
++{
++	/// <summary>Folder outside the app, e.g. C:\TimesheetData\ProfilePhotos.
++	/// Created automatically. Back it up with your server backups.</summary>
++	public string Folder { get; set; } = @"C:\TimesheetData\ProfilePhotos";
++
++	/// <summary>Largest file accepted, in bytes (the app shrinks photos before upload).</summary>
++	public long MaxBytes { get; set; } = 2 * 1024 * 1024;
++}
++
++/// <summary>Stores one file per employee: &lt;CODE&gt;.jpg / .png / .webp.
++/// The file name comes from the employee code (letters and digits only),
++/// never from the uploaded file, and the content is checked to really be
++/// a JPEG, PNG or WEBP image.</summary>
++public class FileProfilePhotoStore(ProfilePhotoSettings settings) : IProfilePhotoStore
++{
++	private static readonly (string Ext, string ContentType)[] Kinds =
++		[(".jpg", "image/jpeg"), (".png", "image/png"), (".webp", "image/webp")];
++
++	public async Task<ProfilePhoto?> GetAsync(string employeeCode, CancellationToken ct = default)
++	{
++		var baseName = SafeName(employeeCode);
++		foreach (var (ext, type) in Kinds)
++		{
++			var path = Path.Combine(settings.Folder, baseName + ext);
++			if (!File.Exists(path)) continue;
++			var bytes = await File.ReadAllBytesAsync(path, ct);
++			return new ProfilePhoto(bytes, type, File.GetLastWriteTimeUtc(path));
++		}
++		return null;
++	}
++
++	public async Task SaveAsync(string employeeCode, Stream content, long length, CancellationToken ct = default)
++	{
++		if (length <= 0) throw new BusinessRuleException("No photo was uploaded.");
++		if (length > settings.MaxBytes)
++			throw new BusinessRuleException($"The photo is too large. Please use a photo under {settings.MaxBytes / (1024 * 1024)} MB.");
++
++		using var buffer = new MemoryStream();
++		await content.CopyToAsync(buffer, ct);
++		var bytes = buffer.ToArray();
++		if (bytes.Length > settings.MaxBytes)
++			throw new BusinessRuleException($"The photo is too large. Please use a photo under {settings.MaxBytes / (1024 * 1024)} MB.");
++
++		var ext = DetectExtension(bytes)
++			?? throw new BusinessRuleException("Please upload a JPG, PNG or WEBP image.");
++
++		Directory.CreateDirectory(settings.Folder);
++		var baseName = SafeName(employeeCode);
++		var target = Path.Combine(settings.Folder, baseName + ext);
++		var temp = target + ".uploading";
++		await File.WriteAllBytesAsync(temp, bytes, ct);
++		// Only one photo per person: remove any other format first.
++		foreach (var (other, _) in Kinds)
++			if (other != ext) File.Delete(Path.Combine(settings.Folder, baseName + other));
++		File.Move(temp, target, overwrite: true);
++	}
++
++	public Task DeleteAsync(string employeeCode, CancellationToken ct = default)
++	{
++		var baseName = SafeName(employeeCode);
++		foreach (var (ext, _) in Kinds)
++			File.Delete(Path.Combine(settings.Folder, baseName + ext));
++		return Task.CompletedTask;
++	}
++
++	/// <summary>Employee code as a safe file name: letters and digits only.</summary>
++	private static string SafeName(string employeeCode)
++	{
++		var name = new string((employeeCode ?? "").Where(char.IsAsciiLetterOrDigit).ToArray()).ToUpperInvariant();
++		if (name.Length == 0) throw new BusinessRuleException("Unknown employee.");
++		return name;
++	}
++
++	/// <summary>Checks the first bytes of the file, not its name.</summary>
++	private static string? DetectExtension(byte[] b)
++	{
++		if (b.Length >= 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF) return ".jpg";
++		if (b.Length >= 8 && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47
++			&& b[4] == 0x0D && b[5] == 0x0A && b[6] == 0x1A && b[7] == 0x0A) return ".png";
++		if (b.Length >= 12 && b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F'
++			&& b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P') return ".webp";
++		return null;
++	}
++}

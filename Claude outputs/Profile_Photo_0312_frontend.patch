@@ -1,0 +1,487 @@
+diff --git a/src/api/profilePhotos.ts b/src/api/profilePhotos.ts
+new file mode 100644
+index 0000000..b5419c1
+--- /dev/null
++++ b/src/api/profilePhotos.ts
+@@ -0,0 +1,44 @@
++import { getAuthHeaders } from './authBridge';
++import { ApiError } from './httpClient';
++
++const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '';
++
++/** PROFILE PHOTOS (Dec 2026). Photos are stored by the backend in a folder
++ * outside the app, so they survive every deployment and branch switch.
++ * Uses fetch directly: images and multipart uploads aren't JSON. */
++export const profilePhotosApi = {
++  /** The uploaded photo, or null when the person has none. */
++  async get(employeeCode: string): Promise<Blob | null> {
++    const response = await fetch(`${API_BASE_URL}/api/profile-photos/${encodeURIComponent(employeeCode)}`, {
++      headers: { ...(await getAuthHeaders()) },
++    });
++    if (response.status === 404) return null;
++    if (!response.ok) throw new ApiError(response.status, 'Could not load the photo.');
++    return response.blob();
++  },
++
++  async upload(employeeCode: string, photo: Blob): Promise<void> {
++    const form = new FormData();
++    form.append('file', photo, 'photo.jpg');
++    const response = await fetch(`${API_BASE_URL}/api/profile-photos/${encodeURIComponent(employeeCode)}`, {
++      method: 'PUT',
++      headers: { ...(await getAuthHeaders()) }, // no Content-Type: the browser sets the multipart boundary
++      body: form,
++    });
++    if (!response.ok) {
++      const body = await response.json().catch(() => null);
++      throw new ApiError(response.status, body?.title ?? 'Could not save the photo.');
++    }
++  },
++
++  async remove(employeeCode: string): Promise<void> {
++    const response = await fetch(`${API_BASE_URL}/api/profile-photos/${encodeURIComponent(employeeCode)}`, {
++      method: 'DELETE',
++      headers: { ...(await getAuthHeaders()) },
++    });
++    if (!response.ok) {
++      const body = await response.json().catch(() => null);
++      throw new ApiError(response.status, body?.title ?? 'Could not remove the photo.');
++    }
++  },
++};
+diff --git a/src/components/layout/TopBar.tsx b/src/components/layout/TopBar.tsx
+index ef21d9a..c249513 100644
+--- a/src/components/layout/TopBar.tsx
++++ b/src/components/layout/TopBar.tsx
+@@ -8,6 +8,8 @@ import { useNotifications } from '../../hooks/api/useNotifications';
+ import { applyAccent, applyTheme, getAccent, getTheme, type Accent, type Theme } from '../../lib/theme';
+ import { Icon } from '../ui/Icon';
+ import { Avatar } from '../ui/Avatar';
++import { useUI } from '../ui/UIProvider';
++import { ProfilePhotoEditor } from '../profile/ProfilePhotoEditor';
+ import styles from './TopBar.module.css';
+ 
+ type SubMenu = 'display' | 'color' | null;
+@@ -32,6 +34,7 @@ export function TopBar({ onMenu }: { onMenu: () => void }) {
+   const unread = notifications?.filter((n) => !n.isBroadcast && !n.readAt).length ?? 0;
+ 
+   const [menuOpen, setMenuOpen] = useState(false);
++  const { openDrawer, closeDrawer } = useUI();
+   const [sub, setSub] = useState<SubMenu>(null);
+   const [theme, setTheme] = useState<Theme>(getTheme);
+   const [accent, setAccent] = useState<Accent>(getAccent);
+@@ -190,6 +193,30 @@ export function TopBar({ onMenu }: { onMenu: () => void }) {
+                 </div>
+               )}
+ 
++              {/* PROFILE PHOTOS (Dec 2026): change or remove your own photo. */}
++              <button
++                type="button"
++                role="menuitem"
++                className={styles.item}
++                onClick={() => {
++                  setMenuOpen(false);
++                  openDrawer({
++                    title: 'Profile photo',
++                    size: 'centerSmall',
++                    body: (
++                      <ProfilePhotoEditor
++                        employeeCode={employeeCode}
++                        fullName={employee?.fullName ?? employeeCode}
++                        initials={initials}
++                        onClose={closeDrawer}
++                      />
++                    ),
++                  });
++                }}
++              >
++                <Icon name="camera" />
++                <span>Profile photo</span>
++              </button>
+               <div className={styles.sep} />
+               <button type="button" role="menuitem" className={`${styles.item} ${styles.danger}`} onClick={logout}>
+                 <Icon name="logout" />
+diff --git a/src/components/profile/ProfilePhotoEditor.module.css b/src/components/profile/ProfilePhotoEditor.module.css
+new file mode 100644
+index 0000000..232210d
+--- /dev/null
++++ b/src/components/profile/ProfilePhotoEditor.module.css
+@@ -0,0 +1,51 @@
++/* PROFILE PHOTOS (Dec 2026): the Profile photo window. */
++.wrap {
++  display: flex;
++  align-items: center;
++  gap: 20px;
++  padding: 4px 0 6px;
++}
++.preview {
++  width: 112px;
++  height: 112px;
++  flex: none;
++  border-radius: 50%;
++  overflow: hidden;
++  background: var(--oxideTint);
++  box-shadow: 0 0 0 3px var(--paper), 0 0 0 4px var(--rule);
++}
++.preview img {
++  width: 100%;
++  height: 100%;
++  object-fit: cover;
++  display: block;
++}
++.big {
++  width: 100%;
++  height: 100%;
++  display: grid;
++  place-items: center;
++  color: var(--link);
++  font-size: 34px;
++  font-weight: 700;
++}
++.side {
++  display: flex;
++  flex-direction: column;
++  align-items: flex-start;
++  gap: 8px;
++  min-width: 0;
++}
++.name {
++  font-weight: 600;
++  color: var(--ink);
++}
++.code {
++  margin-top: -6px;
++  font-size: var(--fs-xs);
++  color: var(--slate);
++}
++.remove {
++  margin-left: auto;
++  color: var(--clay);
++}
+diff --git a/src/components/profile/ProfilePhotoEditor.tsx b/src/components/profile/ProfilePhotoEditor.tsx
+new file mode 100644
+index 0000000..90f7926
+--- /dev/null
++++ b/src/components/profile/ProfilePhotoEditor.tsx
+@@ -0,0 +1,149 @@
++import { useEffect, useRef, useState } from 'react';
++import { ApiError } from '../../api/httpClient';
++import { useProfilePhoto, useRemoveProfilePhoto, useUploadProfilePhoto } from '../../hooks/api/useProfilePhoto';
++import { useUI } from '../ui/UIProvider';
++import { Avatar } from '../ui/Avatar';
++import { Icon } from '../ui/Icon';
++import controls from '../../styles/controls.module.css';
++import drawerStyles from '../timesheet/EntryDrawer.module.css';
++import styles from './ProfilePhotoEditor.module.css';
++
++interface Props {
++  employeeCode: string;
++  fullName: string;
++  initials: string;
++  /** True when an Admin changes someone else's photo (wording only). */
++  forSomeoneElse?: boolean;
++  onClose: () => void;
++}
++
++const SIZE = 400; // stored photos are 400 x 400 px JPEGs (small and sharp)
++
++/** Square-crops the middle of the picture and shrinks it to 400 x 400 JPEG. */
++async function toSquareJpeg(file: File): Promise<Blob> {
++  const url = URL.createObjectURL(file);
++  try {
++    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
++      const i = new Image();
++      i.onload = () => resolve(i);
++      i.onerror = () => reject(new Error('unreadable'));
++      i.src = url;
++    });
++    const side = Math.min(img.naturalWidth, img.naturalHeight);
++    const sx = (img.naturalWidth - side) / 2;
++    const sy = (img.naturalHeight - side) / 2;
++    const canvas = document.createElement('canvas');
++    canvas.width = SIZE;
++    canvas.height = SIZE;
++    const ctx = canvas.getContext('2d')!;
++    ctx.fillStyle = '#fff'; // transparent PNGs get a white background
++    ctx.fillRect(0, 0, SIZE, SIZE);
++    ctx.imageSmoothingQuality = 'high';
++    ctx.drawImage(img, sx, sy, side, side, 0, 0, SIZE, SIZE);
++    return await new Promise<Blob>((resolve, reject) =>
++      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('encode'))), 'image/jpeg', 0.88));
++  } finally {
++    URL.revokeObjectURL(url);
++  }
++}
++
++/** PROFILE PHOTOS (Dec 2026): choose, preview, save or remove a profile photo. */
++export function ProfilePhotoEditor({ employeeCode, fullName, initials, forSomeoneElse, onClose }: Props) {
++  const { toast, confirm } = useUI();
++  const current = useProfilePhoto(employeeCode);
++  const upload = useUploadProfilePhoto();
++  const remove = useRemoveProfilePhoto();
++  const fileRef = useRef<HTMLInputElement>(null);
++  const [picked, setPicked] = useState<{ blob: Blob; url: string } | null>(null);
++  const [error, setError] = useState('');
++
++  useEffect(() => () => { if (picked) URL.revokeObjectURL(picked.url); }, [picked]);
++
++  async function handleFile(file: File | undefined) {
++    setError('');
++    if (!file) return;
++    if (!/^image\/(jpeg|png|webp)$/.test(file.type)) { setError('Please choose a JPG, PNG or WEBP image.'); return; }
++    if (file.size > 15 * 1024 * 1024) { setError('That file is very large. Please choose a photo under 15 MB.'); return; }
++    try {
++      const blob = await toSquareJpeg(file);
++      setPicked({ blob, url: URL.createObjectURL(blob) });
++    } catch {
++      setError('This image could not be read. Please choose another photo.');
++    }
++  }
++
++  async function handleSave() {
++    if (!picked) return;
++    try {
++      await upload.mutateAsync({ employeeCode, photo: picked.blob });
++      toast('Photo updated', 'ok');
++      onClose();
++    } catch (err) {
++      setError(err instanceof ApiError ? err.message : 'Could not save the photo.');
++    }
++  }
++
++  async function handleRemove() {
++    const ok = await confirm({
++      title: 'Remove photo',
++      message: forSomeoneElse ? `Remove ${fullName}'s photo? Their initials will be shown instead.` : 'Remove your photo? Your initials will be shown instead.',
++      confirmLabel: 'Remove',
++      danger: true,
++    });
++    if (!ok) return;
++    try {
++      await remove.mutateAsync(employeeCode);
++      toast('Photo removed', 'ok');
++      onClose();
++    } catch (err) {
++      setError(err instanceof ApiError ? err.message : 'Could not remove the photo.');
++    }
++  }
++
++  const busy = upload.isPending || remove.isPending;
++
++  return (
++    <div>
++      <div className={styles.wrap}>
++        <div className={styles.preview}>
++          {picked
++            ? <img src={picked.url} alt="New photo preview" />
++            : <Avatar className={styles.big} employeeCode={employeeCode} initials={initials} name={fullName} />}
++        </div>
++        <div className={styles.side}>
++          <div className={styles.name}>{fullName}</div>
++          <div className={styles.code}>{employeeCode}</div>
++          <button type="button" className={`${controls.btn} ${controls.sm}`} onClick={() => fileRef.current?.click()} disabled={busy}>
++            <Icon name="camera" />
++            {picked || current.data ? 'Choose another photo' : 'Choose a photo'}
++          </button>
++          <input
++            ref={fileRef}
++            type="file"
++            accept="image/jpeg,image/png,image/webp"
++            hidden
++            onChange={(e) => { void handleFile(e.target.files?.[0]); e.target.value = ''; }}
++          />
++          <div className={controls.hint}>
++            JPG, PNG or WEBP. The middle of the picture is used as a square photo.
++            {forSomeoneElse ? '' : ' Your photo is shown to colleagues in the app.'}
++          </div>
++        </div>
++      </div>
++
++      {error && <div className={drawerStyles.errMsg}>{error}</div>}
++
++      <div className={drawerStyles.footer}>
++        <button type="button" className={`${controls.btn} ${controls.pri}`} onClick={handleSave} disabled={!picked || busy}>
++          {upload.isPending ? 'Saving…' : 'Save photo'}
++        </button>
++        <button type="button" className={controls.btn} onClick={onClose} disabled={busy}>Cancel</button>
++        {current.data && !picked && (
++          <button type="button" className={`${controls.btn} ${styles.remove}`} onClick={handleRemove} disabled={busy}>
++            Remove photo
++          </button>
++        )}
++      </div>
++    </div>
++  );
++}
+diff --git a/src/components/ui/Avatar.tsx b/src/components/ui/Avatar.tsx
+index 7d8e906..18736d7 100644
+--- a/src/components/ui/Avatar.tsx
++++ b/src/components/ui/Avatar.tsx
+@@ -1,4 +1,5 @@
+ import { useState } from 'react';
++import { useProfilePhoto } from '../../hooks/api/useProfilePhoto';
+ 
+ interface AvatarProps {
+   employeeCode: string;
+@@ -7,12 +8,17 @@ interface AvatarProps {
+   className?: string;
+ }
+ 
+-/** Circular profile picture. Looks for /avatars/<employeeCode>.jpg (files in
+- * public/avatars); falls back to the employee's initials when there is no
+- * photo for them. */
++/** Circular profile picture. PROFILE PHOTOS (Dec 2026): shows the photo the
++ * person uploaded (stored by the backend outside the app); if there is none,
++ * the older /avatars/<employeeCode>.jpg file (public/avatars); otherwise the
++ * employee's initials. */
+ export function Avatar({ employeeCode, initials, name, className }: AvatarProps) {
++  const uploaded = useProfilePhoto(employeeCode || undefined);
+   const [failed, setFailed] = useState<string | null>(null);
+-  const src = employeeCode ? `/avatars/${encodeURIComponent(employeeCode)}.jpg` : '';
++  const fallback = employeeCode ? `/avatars/${encodeURIComponent(employeeCode)}.jpg` : '';
++  // Wait for the uploaded-photo check before trying the old file, so the
++  // picture doesn't flash from one photo to another.
++  const src = uploaded.data ?? (uploaded.isLoading ? '' : fallback);
+   const showPhoto = src && failed !== src;
+ 
+   return (
+diff --git a/src/components/ui/Icon.tsx b/src/components/ui/Icon.tsx
+index 3bab49e..cf3c338 100644
+--- a/src/components/ui/Icon.tsx
++++ b/src/components/ui/Icon.tsx
+@@ -62,6 +62,7 @@ const PATHS: Record<string, ReactNode> = {
+   send: <><path d="M20.5 3.5 10 14" /><path d="m20.5 3.5-6.5 17-4-6.5-6.5-4z" /></>,
+   check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
+   palette: <><path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.2 0 1.8-.7 1.8-1.6 0-.5-.2-.8-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.7-1.6 1.6-1.6h1.9a4.2 4.2 0 0 0 4.2-4.2c0-4-3.8-7.2-8.5-7.2z" /><circle cx="7.5" cy="11" r="1" /><circle cx="10" cy="7.5" r="1" /><circle cx="14.5" cy="7.5" r="1" /></>,
++  camera: <><path d="M4 8h3l1.6-2.4h6.8L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" /><circle cx="12" cy="13" r="3.6" /></>,
+   idCard: <><rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="9" cy="11" r="2.2" /><path d="M5.8 16c.5-1.5 1.7-2.4 3.2-2.4s2.7.9 3.2 2.4" /><path d="M14.5 10h4M14.5 13h3" /></>,
+ };
+ 
+diff --git a/src/hooks/api/useProfilePhoto.ts b/src/hooks/api/useProfilePhoto.ts
+new file mode 100644
+index 0000000..e8c4f01
+--- /dev/null
++++ b/src/hooks/api/useProfilePhoto.ts
+@@ -0,0 +1,33 @@
++import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
++import { profilePhotosApi } from '../../api/profilePhotos';
++
++/** PROFILE PHOTOS (Dec 2026): the uploaded photo as a URL the <img> can show,
++ * or null when the person hasn't uploaded one. */
++export function useProfilePhoto(employeeCode: string | undefined) {
++  return useQuery({
++    queryKey: ['profilePhoto', employeeCode],
++    queryFn: async () => {
++      const blob = await profilePhotosApi.get(employeeCode!);
++      return blob ? URL.createObjectURL(blob) : null;
++    },
++    enabled: Boolean(employeeCode),
++    staleTime: 10 * 60 * 1000,
++    retry: false,
++  });
++}
++
++export function useUploadProfilePhoto() {
++  const qc = useQueryClient();
++  return useMutation({
++    mutationFn: ({ employeeCode, photo }: { employeeCode: string; photo: Blob }) => profilePhotosApi.upload(employeeCode, photo),
++    onSuccess: (_d, v) => qc.invalidateQueries({ queryKey: ['profilePhoto', v.employeeCode] }),
++  });
++}
++
++export function useRemoveProfilePhoto() {
++  const qc = useQueryClient();
++  return useMutation({
++    mutationFn: (employeeCode: string) => profilePhotosApi.remove(employeeCode),
++    onSuccess: (_d, employeeCode) => qc.invalidateQueries({ queryKey: ['profilePhoto', employeeCode] }),
++  });
++}
+diff --git a/src/pages/MasterDataPage.tsx b/src/pages/MasterDataPage.tsx
+index a216079..4f65890 100644
+--- a/src/pages/MasterDataPage.tsx
++++ b/src/pages/MasterDataPage.tsx
+@@ -34,6 +34,7 @@ import controls from '../styles/controls.module.css';
+ import drawerStyles from '../components/timesheet/EntryDrawer.module.css';
+ import styles from './MasterData.module.css';
+ import { dayMonth } from '../lib/dates';
++import { ProfilePhotoEditor } from '../components/profile/ProfilePhotoEditor';
+ 
+ /** Project List dates: '1 Dec 2026'. */
+ const projectDate = (iso: string) => `${dayMonth(iso)} ${iso.slice(0, 4)}`;
+@@ -70,7 +71,7 @@ export function MasterDataPage() {
+   // "Deactivated (n)" button switches to the deactivated ones and back.
+   const [showDeactivated, setShowDeactivated] = useState(false);
+   const { openDrawer, closeDrawer, toast, confirm } = useUI();
+-  const { employeeCode: myEmployeeCode } = useSession();
++  const { employeeCode: myEmployeeCode, isAdmin } = useSession();
+ 
+   const departments = useDepartments();
+   const accounts = useAccounts();
+@@ -428,6 +429,23 @@ export function MasterDataPage() {
+     });
+   }
+ 
++  /** PROFILE PHOTOS (Dec 2026): Admin changes or removes someone's photo. */
++  function handleEditPhoto(employee: EmployeeDto) {
++    openDrawer({
++      title: `Profile photo — ${employee.fullName}`,
++      size: 'centerSmall',
++      body: (
++        <ProfilePhotoEditor
++          employeeCode={employee.employeeCode}
++          fullName={employee.fullName}
++          initials={employee.initials}
++          forSomeoneElse
++          onClose={closeDrawer}
++        />
++      ),
++    });
++  }
++
+   function handleEditAllocations(employee: { employeeCode: string; fullName: string }) {
+     openDrawer({
+       title: `Projects — ${employee.fullName}`,
+@@ -633,7 +651,7 @@ export function MasterDataPage() {
+ 
+             {tab === 'res' && (
+               <RecordsCard count={filteredEmployees.length}>
+-                <thead><tr><th>Resource</th><th>Designation</th><th>Department</th><th>Level 1 approver</th><th>Level 2 approver</th><th>Primary client</th><th>Status</th><th style={{ width: 150 }} /></tr></thead>
++                <thead><tr><th>Resource</th><th>Designation</th><th>Department</th><th>Level 1 approver</th><th>Level 2 approver</th><th>Primary client</th><th>Status</th><th style={{ width: 186 }} /></tr></thead>
+                 <tbody>
+                   {filteredEmployees.map((e) => (
+                     <ResourceRow
+@@ -646,6 +664,7 @@ export function MasterDataPage() {
+                       onShowError={showError}
+                       onEdit={handleEditEmployee}
+                       onEditAllocations={handleEditAllocations}
++                      onEditPhoto={isAdmin ? handleEditPhoto : undefined}
+                     />
+                   ))}
+                 </tbody>
+@@ -673,7 +692,7 @@ export function MasterDataPage() {
+ }
+ 
+ function ResourceRow({
+-  employee, employeeById, isSelf, deptName, accounts, onShowError, onEdit, onEditAllocations,
++  employee, employeeById, isSelf, deptName, accounts, onShowError, onEdit, onEditAllocations, onEditPhoto,
+ }: {
+   employee: EmployeeDto;
+   /** The full employee list, already loaded for this tab - Level 1/Level 2
+@@ -686,6 +705,8 @@ function ResourceRow({
+   onShowError: (err: unknown, fallback: string) => void;
+   onEdit: (employee: EmployeeDto) => void;
+   onEditAllocations: (employee: { employeeCode: string; fullName: string }) => void;
++  /** PROFILE PHOTOS (Dec 2026): Admin changes this person's photo. Not passed for non-admins. */
++  onEditPhoto?: (employee: EmployeeDto) => void;
+ }) {
+   const managerOf = (e: EmployeeDto | undefined) =>
+     e && e.managerEmployeeId !== null ? employeeById.get(e.managerEmployeeId) : undefined;
+@@ -747,6 +768,9 @@ function ResourceRow({
+       <td>
+         <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', alignItems: 'center' }}>
+           <EditButton label={`Edit employee ${employee.fullName}`} onClick={() => onEdit(employee)} disabled={!employee.isActive} />
++          {onEditPhoto && (
++            <EditButton icon="camera" label={`Profile photo of ${employee.fullName}`} onClick={() => onEditPhoto(employee)} disabled={!employee.isActive} />
++          )}
+           <button className={`${controls.btn} ${controls.sm}`} onClick={() => onEditAllocations(employee)}>
+             Projects
+           </button>
