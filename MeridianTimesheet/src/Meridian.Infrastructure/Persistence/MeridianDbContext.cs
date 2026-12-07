@@ -43,6 +43,7 @@ public class MeridianDbContext(DbContextOptions<MeridianDbContext> options) : Db
     public DbSet<ApprovalEvent> ApprovalEvents => Set<ApprovalEvent>();
 
     public DbSet<Notification> Notifications => Set<Notification>();
+    public DbSet<TimesheetReminderLog> TimesheetReminderLogs => Set<TimesheetReminderLog>(); // DAILY TIMESHEET REMINDER (Dec 2026)
 
 	protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -76,5 +77,6 @@ public class MeridianDbContext(DbContextOptions<MeridianDbContext> options) : Db
         modelBuilder.ApplyConfiguration(new ApprovalEventConfiguration());
 
         modelBuilder.ApplyConfiguration(new NotificationConfiguration());
+        modelBuilder.ApplyConfiguration(new TimesheetReminderLogConfiguration()); // DAILY TIMESHEET REMINDER (Dec 2026)
 	}
 }

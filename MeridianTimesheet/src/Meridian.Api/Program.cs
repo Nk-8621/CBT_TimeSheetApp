@@ -1,4 +1,5 @@
 using Meridian.Api.Auth;
+using Meridian.Api.Background;
 using Meridian.Api.Middleware;
 using Meridian.Application.Interfaces.Repositories;
 using Meridian.Application.Interfaces.Services;
@@ -31,6 +32,21 @@ builder.Services.AddScoped<IDayTypeRequestService, DayTypeRequestService>();
 builder.Services.AddScoped<IWeekOffService, WeekOffService>(); // WEEK OFFS (Nov 2026)
 
 builder.Services.AddScoped<ITimesheetExcelImportService, TimesheetExcelImportService>();
+
+// ---- DAILY TIMESHEET REMINDER (Dec 2026) ----
+// Emails employees who logged 0 hours on the previous working day.
+// Settings: "TimesheetReminder" and "Email" sections of appsettings.json.
+builder.Services.AddSingleton(builder.Configuration.GetSection("TimesheetReminder").Get<TimesheetReminderSettings>() ?? new TimesheetReminderSettings());
+// Mail goes through Microsoft Graph (app-only, certificate) as the same app
+// registration as sign-in ("AzureAd" TenantId / ClientId).
+var emailSettings = builder.Configuration.GetSection("Email").Get<Meridian.Api.Email.EmailSettings>() ?? new Meridian.Api.Email.EmailSettings();
+emailSettings.TenantId = builder.Configuration["AzureAd:TenantId"] ?? "";
+emailSettings.ClientId = builder.Configuration["AzureAd:ClientId"] ?? "";
+builder.Services.AddSingleton(emailSettings);
+builder.Services.AddHttpClient("graph-mail");
+builder.Services.AddSingleton<IEmailSender, Meridian.Api.Email.GraphEmailSender>();
+builder.Services.AddScoped<ITimesheetReminderService, TimesheetReminderService>();
+builder.Services.AddHostedService<TimesheetReminderHostedService>();
 
 builder.Services.AddInfrastructure(builder.Configuration);
 
