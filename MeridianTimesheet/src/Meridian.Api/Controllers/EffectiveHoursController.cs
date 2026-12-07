@@ -18,7 +18,7 @@ public class EffectiveHoursController(IEffectiveHoursService effectiveHoursServi
 	{
 		if (!CurrentUser.IsAdmin) return Forbid();
 		if (to < from) return BadRequest(new { title = "To date must be on or after From date." });
-		if (to.DayNumber - from.DayNumber > 366) return BadRequest(new { title = "Please choose at most one year." });
+		if (to.DayNumber - from.DayNumber > 92) return BadRequest(new { title = "Please choose at most 3 months." });
 		return Ok(await effectiveHoursService.GetAsync(from, to, departmentId, ct));
 	}
 

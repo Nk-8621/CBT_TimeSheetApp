@@ -24,38 +24,44 @@ public class EffectiveHoursService(
 
 	public async Task<EffectiveHoursReportDto> GetAsync(DateOnly from, DateOnly to, int? departmentId, CancellationToken ct = default)
 	{
-		var deptById = (await masterDataRepository.GetDepartmentsAsync(ct)).ToDictionary(d => d.DepartmentId);
+		var deptById = (await masterDataRepository.GetDepartmentsAsync(ct)).ToDictionary(x => x.DepartmentId);
 		var employees = (await employeeRepository.GetAllAsync(ct))
 			.Where(e => e.IsActive && (departmentId is not int dept || e.DepartmentId == dept))
 			.ToList();
 
-		// Timesheet hours: every logged line (any status), only the days inside from..to.
+		// Timesheet hours per employee per day: every logged line (any status),
+		// only the days inside from..to.
 		var weekFrom = MondayOf(from);
 		var weekTo = MondayOf(to);
 		var entries = await timeEntryRepository.GetForEmployeesAsync(employees.Select(e => e.EmployeeId).ToList(), weekFrom, weekTo, ct);
-		var timesheetHours = new Dictionary<int, decimal>();
+		var timesheetHours = new Dictionary<(int EmployeeId, DateOnly Date), decimal>();
 		foreach (var entry in entries)
 		{
 			for (var i = 0; i < entry.HoursByDay.Length && i < 7; i++)
 			{
 				var day = entry.WeekStartDate.AddDays(i);
-				if (day < from || day > to) continue;
-				timesheetHours[entry.EmployeeId] = timesheetHours.GetValueOrDefault(entry.EmployeeId) + entry.HoursByDay[i];
+				if (day < from || day > to || entry.HoursByDay[i] == 0) continue;
+				var key = (entry.EmployeeId, day);
+				timesheetHours[key] = timesheetHours.GetValueOrDefault(key) + entry.HoursByDay[i];
 			}
 		}
 
 		var effective = (await effectiveHoursRepository.GetForRangeAsync(from, to, ct))
-			.GroupBy(h => h.EmployeeId)
-			.ToDictionary(g => g.Key, g => g.Sum(h => h.Hours));
+			.ToDictionary(h => (h.EmployeeId, h.WorkDate), h => h.Hours);
+
+		var dates = new List<DateOnly>();
+		for (var d = from; d <= to; d = d.AddDays(1)) dates.Add(d);
 
 		var rows = employees
 			.Select(e => new EffectiveHoursRowDto(
 				e.EmployeeCode,
 				e.FullName,
 				e.Designation,
-				deptById.TryGetValue(e.DepartmentId, out var d) ? d.Name : "—",
-				timesheetHours.GetValueOrDefault(e.EmployeeId),
-				effective.TryGetValue(e.EmployeeId, out var h) ? h : null))
+				deptById.TryGetValue(e.DepartmentId, out var dept) ? dept.Name : "—",
+				dates.Select(d => new EffectiveHoursDayDto(
+					d,
+					effective.TryGetValue((e.EmployeeId, d), out var h) ? h : null,
+					timesheetHours.GetValueOrDefault((e.EmployeeId, d)))).ToList()))
 			.OrderBy(r => r.FullName)
 			.ToList();
 
