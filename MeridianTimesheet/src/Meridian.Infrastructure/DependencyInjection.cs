@@ -1,4 +1,5 @@
 using Meridian.Application.Interfaces.Repositories;
+using Meridian.Application.Interfaces.Services;
 using Meridian.Infrastructure.Persistence;
 using Meridian.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
@@ -30,6 +31,12 @@ public static class DependencyInjection
 		services.AddScoped<INotificationRepository, NotificationRepository>();
 		services.AddScoped<IUserStoryRepository, UserStoryRepository>();
 		services.AddScoped<IEmployeeWeekOffRepository, EmployeeWeekOffRepository>();
+
+		// DAILY TIMESHEET REMINDER (Dec 2026)
+		services.AddScoped<ITimesheetReminderRepository, TimesheetReminderRepository>();
+
+		// EFFECTIVE HOURS (Dec 2026)
+		services.AddScoped<IEffectiveHoursRepository, EffectiveHoursRepository>();
 
 		return services;
     }

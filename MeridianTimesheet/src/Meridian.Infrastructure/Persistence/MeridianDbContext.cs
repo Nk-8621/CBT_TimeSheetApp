@@ -43,6 +43,9 @@ public class MeridianDbContext(DbContextOptions<MeridianDbContext> options) : Db
     public DbSet<ApprovalEvent> ApprovalEvents => Set<ApprovalEvent>();
 
     public DbSet<Notification> Notifications => Set<Notification>();
+    public DbSet<TimesheetReminderLog> TimesheetReminderLogs => Set<TimesheetReminderLog>(); // DAILY TIMESHEET REMINDER (Dec 2026)
+    public DbSet<EffectiveHoursUpload> EffectiveHoursUploads => Set<EffectiveHoursUpload>(); // EFFECTIVE HOURS (Dec 2026)
+    public DbSet<EmployeeEffectiveHours> EffectiveHoursRows => Set<EmployeeEffectiveHours>(); // EFFECTIVE HOURS (Dec 2026)
 
 	protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -76,5 +79,8 @@ public class MeridianDbContext(DbContextOptions<MeridianDbContext> options) : Db
         modelBuilder.ApplyConfiguration(new ApprovalEventConfiguration());
 
         modelBuilder.ApplyConfiguration(new NotificationConfiguration());
+        modelBuilder.ApplyConfiguration(new TimesheetReminderLogConfiguration()); // DAILY TIMESHEET REMINDER (Dec 2026)
+        modelBuilder.ApplyConfiguration(new EffectiveHoursUploadConfiguration()); // EFFECTIVE HOURS (Dec 2026)
+        modelBuilder.ApplyConfiguration(new EmployeeEffectiveHoursConfiguration()); // EFFECTIVE HOURS (Dec 2026)
 	}
 }
