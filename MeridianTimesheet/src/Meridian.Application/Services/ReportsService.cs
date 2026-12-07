@@ -81,7 +81,10 @@ public class ReportsService(
 					if (hours == 0) continue;
 					if (!projectById.TryGetValue(entry.ProjectId, out var project)) continue;
 					if (!accountById.TryGetValue(project.AccountId, out var account)) continue;
-					if (departmentId is int filterDept && account.DepartmentId != filterDept) continue;
+					// REPORT DEPARTMENT (Dec 2026): department = the employee's own (main)
+					// department, not the customer's. To revert: use account.DepartmentId here.
+					var employeeDeptId = employeeById.TryGetValue(employeeId, out var emp) ? emp.DepartmentId : 0;
+					if (departmentId is int filterDept && employeeDeptId != filterDept) continue;
 
 					employeeById.TryGetValue(employeeId, out var employee);
 					var storyName = entry.UserStoryId is int sid && storyNames.TryGetValue(sid, out var n) ? n : "";
@@ -101,8 +104,9 @@ public class ReportsService(
 						employee?.EmployeeCode ?? "",
 						employee?.FullName ?? "",
 						employee?.Designation ?? "",
-						deptById.TryGetValue(account.DepartmentId, out var d) ? d.Name : "",
+						deptById.TryGetValue(employeeDeptId, out var d) ? d.Name : "",
 						account.Name,
+						deptById.TryGetValue(account.DepartmentId, out var cd) ? cd.Name : "",
 						project.Code,
 						project.Name,
 						storyName,
@@ -227,10 +231,13 @@ public class ReportsService(
 					if (!projectById.TryGetValue(entry.ProjectId, out var project)) continue;
 					if (!accountById.TryGetValue(project.AccountId, out var account)) continue;
 
-					if (departmentId is int filterDept && account.DepartmentId != filterDept) continue;
+					// REPORT DEPARTMENT (Dec 2026): department = the employee's own (main)
+					// department, not the customer's. To revert: use account.DepartmentId here.
+					var employeeDeptId = employeeById.TryGetValue(employeeId, out var emp) ? emp.DepartmentId : 0;
+					if (departmentId is int filterDept && employeeDeptId != filterDept) continue;
 
 					contributions.Add(new Contribution(
-						account.DepartmentId, account.AccountId, entry.ProjectId, entry.ModuleId, entry.TaskId,
+						employeeDeptId, account.AccountId, entry.ProjectId, entry.ModuleId, entry.TaskId,
 						employeeId, entry.Classification, hours));
 				}
 			}

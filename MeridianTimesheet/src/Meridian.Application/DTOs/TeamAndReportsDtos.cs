@@ -59,6 +59,9 @@ public record ReportTaskLineDto(
 	string Designation,
 	string Department,
 	string CustomerName,
+	// REPORT DEPARTMENT (Dec 2026): Department above is now the employee's own
+	// department; this is the department of the customer the hours were logged on.
+	string CustomerDepartment,
 	string ProjectCode,
 	string ProjectName,
 	string UserStory,

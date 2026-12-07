@@ -1,0 +1,656 @@
+diff --git a/MeridianTimesheet/src/Meridian.Api/Background/TimesheetReminderHostedService.cs b/MeridianTimesheet/src/Meridian.Api/Background/TimesheetReminderHostedService.cs
+new file mode 100644
+index 0000000..d7b6919
+--- /dev/null
++++ b/MeridianTimesheet/src/Meridian.Api/Background/TimesheetReminderHostedService.cs
+@@ -0,0 +1,90 @@
++using Meridian.Application.Interfaces.Services;
++using Meridian.Application.Services;
++
++namespace Meridian.Api.Background;
++
++/// <summary>
++/// DAILY TIMESHEET REMINDER (Dec 2026). Every day except the days in
++/// TimesheetReminder:SkipDays (Monday), at TimesheetReminder:SendTimeIst
++/// (India time), emails everyone who logged 0 hours on the previous working
++/// day. Checks every few minutes, so if the site was asleep at 10:00 the
++/// emails still go out once it wakes up the same day. Nobody gets the email
++/// twice for the same day (Carbynetech_TimesheetReminderLog).
++///
++/// IIS: set the app pool to Start mode = AlwaysRunning and Idle time-out = 0
++/// (and the site to Preload enabled), otherwise IIS stops the app when no one
++/// is using it and the reminder only goes out after the first visit.
++/// </summary>
++public class TimesheetReminderHostedService(
++	IServiceScopeFactory scopeFactory,
++	TimesheetReminderSettings settings,
++	ILogger<TimesheetReminderHostedService> logger) : BackgroundService
++{
++	private static readonly TimeSpan CheckEvery = TimeSpan.FromMinutes(5);
++	private DateOnly? _doneForDate;
++
++	protected override async Task ExecuteAsync(CancellationToken stoppingToken)
++	{
++		if (!settings.Enabled)
++		{
++			logger.LogInformation("Daily timesheet reminder is switched off (TimesheetReminder:Enabled).");
++			return;
++		}
++		if (!TimeOnly.TryParse(settings.SendTimeIst, out var sendTime)) sendTime = new TimeOnly(10, 0);
++		logger.LogInformation("Daily timesheet reminder on: {Time} IST, skipped on {Days}.", sendTime, string.Join(", ", settings.SkipDays));
++
++		// Small delay so app start-up isn't slowed down.
++		try { await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken); } catch (OperationCanceledException) { return; }
++
++		while (!stoppingToken.IsCancellationRequested)
++		{
++			try
++			{
++				var now = IndiaNow();
++				var today = DateOnly.FromDateTime(now);
++				var skip = settings.SkipDays.Any(d => string.Equals(d, now.DayOfWeek.ToString(), StringComparison.OrdinalIgnoreCase));
++
++				if (!skip && TimeOnly.FromDateTime(now) >= sendTime && _doneForDate != today)
++				{
++					var forDate = today.AddDays(-1);
++					using var scope = scopeFactory.CreateScope();
++					var email = scope.ServiceProvider.GetRequiredService<IEmailSender>();
++					if (!email.IsConfigured)
++					{
++						logger.LogWarning("Daily timesheet reminder: email is not configured (Email section) - nothing sent.");
++					}
++					else
++					{
++						var service = scope.ServiceProvider.GetRequiredService<ITimesheetReminderService>();
++						var result = await service.RunAsync(forDate, preview: false, stoppingToken);
++						var sent = result.Reminders.Count(r => r.Status == "Sent");
++						var failed = result.Reminders.Where(r => r.Status == "Failed").ToList();
++						logger.LogInformation("Daily timesheet reminder for {Date}: {Sent} sent, {Failed} failed.", forDate, sent, failed.Count);
++						foreach (var f in failed)
++							logger.LogWarning("Reminder to {Code} ({Email}) failed: {Error}", f.EmployeeCode, f.Email, f.Error);
++					}
++					_doneForDate = today;
++				}
++			}
++			catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
++			catch (Exception ex)
++			{
++				// Try again at the next check.
++				logger.LogError(ex, "Daily timesheet reminder failed.");
++			}
++
++			try { await Task.Delay(CheckEvery, stoppingToken); } catch (OperationCanceledException) { break; }
++		}
++	}
++
++	internal static DateTime IndiaNow()
++	{
++		foreach (var id in new[] { "India Standard Time", "Asia/Kolkata" })
++		{
++			try { return TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow, id); }
++			catch (TimeZoneNotFoundException) { }
++			catch (InvalidTimeZoneException) { }
++		}
++		return DateTime.UtcNow.AddHours(5.5);
++	}
++}
+diff --git a/MeridianTimesheet/src/Meridian.Api/Controllers/TimesheetRemindersController.cs b/MeridianTimesheet/src/Meridian.Api/Controllers/TimesheetRemindersController.cs
+new file mode 100644
+index 0000000..9dfdb3f
+--- /dev/null
++++ b/MeridianTimesheet/src/Meridian.Api/Controllers/TimesheetRemindersController.cs
+@@ -0,0 +1,29 @@
++using Meridian.Api.Background;
++using Meridian.Application.Interfaces.Services;
++using Microsoft.AspNetCore.Authorization;
++using Microsoft.AspNetCore.Mvc;
++
++namespace Meridian.Api.Controllers;
++
++/// <summary>DAILY TIMESHEET REMINDER (Dec 2026): Admin-only, for testing.
++/// POST api/timesheet-reminders/run?forDate=2026-12-01            -> preview (who would get it)
++/// POST api/timesheet-reminders/run?forDate=2026-12-01&amp;send=true -> really sends</summary>
++[ApiController]
++[Route("api/timesheet-reminders")]
++[Authorize]
++public class TimesheetRemindersController(
++	ITimesheetReminderService reminderService,
++	IEmailSender emailSender,
++	ICurrentUserService currentUser) : MeridianControllerBase(currentUser)
++{
++	[HttpPost("run")]
++	public async Task<IActionResult> Run([FromQuery] DateOnly? forDate, [FromQuery] bool send = false, CancellationToken ct = default)
++	{
++		if (!CurrentUser.IsAdmin) return Forbid();
++		if (send && !emailSender.IsConfigured)
++			return BadRequest(new { message = "Email sending is not configured (Email section of appsettings.json)." });
++
++		var date = forDate ?? DateOnly.FromDateTime(TimesheetReminderHostedService.IndiaNow()).AddDays(-1);
++		return Ok(await reminderService.RunAsync(date, preview: !send, ct));
++	}
++}
+diff --git a/MeridianTimesheet/src/Meridian.Api/Email/GraphEmailSender.cs b/MeridianTimesheet/src/Meridian.Api/Email/GraphEmailSender.cs
+new file mode 100644
+index 0000000..9e162d1
+--- /dev/null
++++ b/MeridianTimesheet/src/Meridian.Api/Email/GraphEmailSender.cs
+@@ -0,0 +1,106 @@
++using System.Net.Http.Headers;
++using System.Net.Http.Json;
++using System.Security.Cryptography.X509Certificates;
++using Meridian.Application.Interfaces.Services;
++using Microsoft.Identity.Client;
++
++namespace Meridian.Api.Email;
++
++/// <summary>DAILY TIMESHEET REMINDER (Dec 2026): "Email" section of appsettings.json.
++/// Mail is sent through Microsoft Graph as the app itself (OAuth 2.0 app-only),
++/// signed in with a certificate - no mailbox password, MFA stays on. Tenant
++/// and client ID are the app's own (the "AzureAd" section). IT grants the
++/// Mail.Send application permission, restricted to the sender mailbox only.</summary>
++public class EmailSettings
++{
++	/// <summary>Master switch. Off until IT has finished the setup.</summary>
++	public bool Enabled { get; set; }
++
++	/// <summary>The mailbox the mail is sent from.</summary>
++	public string SenderAddress { get; set; } = "noreply@carbynetech.com";
++
++	/// <summary>Certificate installed in the server's certificate store
++	/// (Local Machine or Current User > Personal): its thumbprint.</summary>
++	public string CertificateThumbprint { get; set; } = "";
++
++	/// <summary>Or: a .pfx file on the server and its password (keep the
++	/// password out of git - set it on the server only).</summary>
++	public string CertificatePath { get; set; } = "";
++	public string CertificatePassword { get; set; } = "";
++
++	// Filled in from the "AzureAd" section at start-up.
++	public string TenantId { get; set; } = "";
++	public string ClientId { get; set; } = "";
++}
++
++public class GraphEmailSender(EmailSettings settings, IHttpClientFactory httpClientFactory, ILogger<GraphEmailSender> logger) : IEmailSender
++{
++	private static readonly string[] Scopes = ["https://graph.microsoft.com/.default"];
++	private readonly Lazy<IConfidentialClientApplication> _app = new(() => BuildApp(settings));
++
++	public bool IsConfigured =>
++		settings.Enabled
++		&& !string.IsNullOrWhiteSpace(settings.SenderAddress)
++		&& !string.IsNullOrWhiteSpace(settings.TenantId)
++		&& !string.IsNullOrWhiteSpace(settings.ClientId)
++		&& (!string.IsNullOrWhiteSpace(settings.CertificateThumbprint) || !string.IsNullOrWhiteSpace(settings.CertificatePath));
++
++	public async Task SendAsync(string toAddress, string toName, string subject, string htmlBody, string textBody, CancellationToken ct = default)
++	{
++		if (!IsConfigured)
++			throw new InvalidOperationException("Email sending is not configured (see the \"Email\" section of appsettings.json).");
++
++		// MSAL caches the token and renews it when needed.
++		var token = await _app.Value.AcquireTokenForClient(Scopes).ExecuteAsync(ct);
++
++		var payload = new
++		{
++			message = new
++			{
++				subject,
++				body = new { contentType = "HTML", content = htmlBody },
++				toRecipients = new[] { new { emailAddress = new { address = toAddress, name = toName } } },
++			},
++			saveToSentItems = false,
++		};
++
++		using var request = new HttpRequestMessage(HttpMethod.Post,
++			$"https://graph.microsoft.com/v1.0/users/{Uri.EscapeDataString(settings.SenderAddress)}/sendMail")
++		{
++			Content = JsonContent.Create(payload),
++		};
++		request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.AccessToken);
++
++		var client = httpClientFactory.CreateClient("graph-mail");
++		using var response = await client.SendAsync(request, ct);
++		if (!response.IsSuccessStatusCode)
++		{
++			var detail = await response.Content.ReadAsStringAsync(ct);
++			logger.LogWarning("Graph sendMail failed ({Status}): {Detail}", (int)response.StatusCode, detail);
++			throw new InvalidOperationException($"Microsoft Graph refused the mail ({(int)response.StatusCode}).");
++		}
++	}
++
++	private static IConfidentialClientApplication BuildApp(EmailSettings s) =>
++		ConfidentialClientApplicationBuilder.Create(s.ClientId)
++			.WithAuthority(AzureCloudInstance.AzurePublic, s.TenantId)
++			.WithCertificate(LoadCertificate(s))
++			.Build();
++
++	private static X509Certificate2 LoadCertificate(EmailSettings s)
++	{
++		if (!string.IsNullOrWhiteSpace(s.CertificateThumbprint))
++		{
++			var thumb = s.CertificateThumbprint.Replace(" ", "").Trim();
++			foreach (var location in new[] { StoreLocation.LocalMachine, StoreLocation.CurrentUser })
++			{
++				using var store = new X509Store(StoreName.My, location);
++				store.Open(OpenFlags.ReadOnly);
++				var found = store.Certificates.Find(X509FindType.FindByThumbprint, thumb, validOnly: false);
++				if (found.Count > 0) return found[0];
++			}
++			throw new InvalidOperationException($"Certificate with thumbprint {thumb} was not found in the server's certificate store.");
++		}
++		return new X509Certificate2(s.CertificatePath, s.CertificatePassword, X509KeyStorageFlags.MachineKeySet | X509KeyStorageFlags.EphemeralKeySet);
++	}
++}
+diff --git a/MeridianTimesheet/src/Meridian.Api/Program.cs b/MeridianTimesheet/src/Meridian.Api/Program.cs
+index f00e237..afcf1ec 100644
+--- a/MeridianTimesheet/src/Meridian.Api/Program.cs
++++ b/MeridianTimesheet/src/Meridian.Api/Program.cs
+@@ -1,4 +1,5 @@
+ using Meridian.Api.Auth;
++using Meridian.Api.Background;
+ using Meridian.Api.Middleware;
+ using Meridian.Application.Interfaces.Repositories;
+ using Meridian.Application.Interfaces.Services;
+@@ -32,6 +33,21 @@ builder.Services.AddScoped<IWeekOffService, WeekOffService>(); // WEEK OFFS (Nov
+ 
+ builder.Services.AddScoped<ITimesheetExcelImportService, TimesheetExcelImportService>();
+ 
++// ---- DAILY TIMESHEET REMINDER (Dec 2026) ----
++// Emails employees who logged 0 hours on the previous working day.
++// Settings: "TimesheetReminder" and "Email" sections of appsettings.json.
++builder.Services.AddSingleton(builder.Configuration.GetSection("TimesheetReminder").Get<TimesheetReminderSettings>() ?? new TimesheetReminderSettings());
++// Mail goes through Microsoft Graph (app-only, certificate) as the same app
++// registration as sign-in ("AzureAd" TenantId / ClientId).
++var emailSettings = builder.Configuration.GetSection("Email").Get<Meridian.Api.Email.EmailSettings>() ?? new Meridian.Api.Email.EmailSettings();
++emailSettings.TenantId = builder.Configuration["AzureAd:TenantId"] ?? "";
++emailSettings.ClientId = builder.Configuration["AzureAd:ClientId"] ?? "";
++builder.Services.AddSingleton(emailSettings);
++builder.Services.AddHttpClient("graph-mail");
++builder.Services.AddSingleton<IEmailSender, Meridian.Api.Email.GraphEmailSender>();
++builder.Services.AddScoped<ITimesheetReminderService, TimesheetReminderService>();
++builder.Services.AddHostedService<TimesheetReminderHostedService>();
++
+ builder.Services.AddInfrastructure(builder.Configuration);
+ 
+ builder.Services.AddHttpContextAccessor();
+diff --git a/MeridianTimesheet/src/Meridian.Api/appsettings.json b/MeridianTimesheet/src/Meridian.Api/appsettings.json
+index f498de8..2675f29 100644
+--- a/MeridianTimesheet/src/Meridian.Api/appsettings.json
++++ b/MeridianTimesheet/src/Meridian.Api/appsettings.json
+@@ -20,6 +20,22 @@
+     "AppId": "f2d17e97-ebc7-4491-8e9f-52f2f57d02e4"
+   },
+ 
++  "TimesheetReminder": {
++    "Enabled": false,
++    "SendTimeIst": "10:00",
++    "SkipDays": [ "Monday" ],
++    "AppUrl": "https://timesheet.carbynetech.com:8443",
++    "OnlyEmployeeCodes": [ "CBT1268" ]
++  },
++
++  "Email": {
++    "Enabled": false,
++    "SenderAddress": "noreply@carbynetech.com",
++    "CertificateThumbprint": "",
++    "CertificatePath": "",
++    "CertificatePassword": ""
++  },
++
+   "Cors": {
+     "AllowedOrigins": [ "http://localhost:5173" ]
+   }
+diff --git a/MeridianTimesheet/src/Meridian.Application/DTOs/TimesheetReminderDtos.cs b/MeridianTimesheet/src/Meridian.Application/DTOs/TimesheetReminderDtos.cs
+new file mode 100644
+index 0000000..bd8f30f
+--- /dev/null
++++ b/MeridianTimesheet/src/Meridian.Application/DTOs/TimesheetReminderDtos.cs
+@@ -0,0 +1,11 @@
++namespace Meridian.Application.DTOs;
++
++/// <summary>DAILY TIMESHEET REMINDER (Dec 2026): result of one run.
++/// Status: "Sent", "WouldSend" (preview), "AlreadySent", "Failed".</summary>
++public record TimesheetReminderResultDto(
++	DateOnly ForDate,
++	bool Preview,
++	int EmployeesChecked,
++	IReadOnlyList<TimesheetReminderItemDto> Reminders);
++
++public record TimesheetReminderItemDto(string EmployeeCode, string FullName, string Email, string Status, string? Error = null);
+diff --git a/MeridianTimesheet/src/Meridian.Application/Interfaces/Repositories/ITimesheetReminderRepository.cs b/MeridianTimesheet/src/Meridian.Application/Interfaces/Repositories/ITimesheetReminderRepository.cs
+new file mode 100644
+index 0000000..213759d
+--- /dev/null
++++ b/MeridianTimesheet/src/Meridian.Application/Interfaces/Repositories/ITimesheetReminderRepository.cs
+@@ -0,0 +1,12 @@
++using Meridian.Domain.Entities;
++
++namespace Meridian.Application.Interfaces.Repositories;
++
++/// <summary>DAILY TIMESHEET REMINDER (Dec 2026).</summary>
++public interface ITimesheetReminderRepository
++{
++	/// <summary>Employees already reminded for this day.</summary>
++	Task<HashSet<int>> GetRemindedEmployeeIdsAsync(DateOnly forDate, CancellationToken ct = default);
++	Task AddAsync(TimesheetReminderLog log, CancellationToken ct = default);
++	Task SaveChangesAsync(CancellationToken ct = default);
++}
+diff --git a/MeridianTimesheet/src/Meridian.Application/Interfaces/Services/IEmailSender.cs b/MeridianTimesheet/src/Meridian.Application/Interfaces/Services/IEmailSender.cs
+new file mode 100644
+index 0000000..9ef06df
+--- /dev/null
++++ b/MeridianTimesheet/src/Meridian.Application/Interfaces/Services/IEmailSender.cs
+@@ -0,0 +1,12 @@
++namespace Meridian.Application.Interfaces.Services;
++
++/// <summary>DAILY TIMESHEET REMINDER (Dec 2026): sends one email. The real
++/// sender (SMTP) lives in Infrastructure and is configured under "Email" in
++/// appsettings.json.</summary>
++public interface IEmailSender
++{
++	/// <summary>False when sending is switched off or not configured.</summary>
++	bool IsConfigured { get; }
++
++	Task SendAsync(string toAddress, string toName, string subject, string htmlBody, string textBody, CancellationToken ct = default);
++}
+diff --git a/MeridianTimesheet/src/Meridian.Application/Interfaces/Services/ITimesheetReminderService.cs b/MeridianTimesheet/src/Meridian.Application/Interfaces/Services/ITimesheetReminderService.cs
+new file mode 100644
+index 0000000..947fc10
+--- /dev/null
++++ b/MeridianTimesheet/src/Meridian.Application/Interfaces/Services/ITimesheetReminderService.cs
+@@ -0,0 +1,12 @@
++using Meridian.Application.DTOs;
++
++namespace Meridian.Application.Interfaces.Services;
++
++/// <summary>DAILY TIMESHEET REMINDER (Dec 2026): emails every employee who
++/// fills a timesheet and logged 0 hours on a working day.</summary>
++public interface ITimesheetReminderService
++{
++	/// <param name="forDate">The day to check (normally yesterday).</param>
++	/// <param name="preview">True = only list who would get the email; nothing is sent or saved.</param>
++	Task<TimesheetReminderResultDto> RunAsync(DateOnly forDate, bool preview, CancellationToken ct = default);
++}
+diff --git a/MeridianTimesheet/src/Meridian.Application/Services/TimesheetReminderService.cs b/MeridianTimesheet/src/Meridian.Application/Services/TimesheetReminderService.cs
+new file mode 100644
+index 0000000..e960d03
+--- /dev/null
++++ b/MeridianTimesheet/src/Meridian.Application/Services/TimesheetReminderService.cs
+@@ -0,0 +1,160 @@
++using System.Net;
++using Meridian.Application.DTOs;
++using Meridian.Application.Interfaces.Repositories;
++using Meridian.Application.Interfaces.Services;
++using Meridian.Domain.Entities;
++
++namespace Meridian.Application.Services;
++
++/// <summary>
++/// DAILY TIMESHEET REMINDER (Dec 2026). For the given day, emails every
++/// active employee who:
++///   * fills a timesheet (same rule as the My Timesheet menu - senior
++///     leadership is exempt),
++///   * has an email address,
++///   * existed in the app on that day,
++///   * had a working day (capacity &gt; 0 - not leave, holiday or week-off),
++///   * and logged 0 hours on it,
++///   * and was not already reminded for that day.
++/// The daily schedule (every day except Monday, for the previous day) is in
++/// Meridian.Api's TimesheetReminderHostedService.
++/// </summary>
++public class TimesheetReminderService(
++	IEmployeeRepository employeeRepository,
++	IAccessControlService accessControlService,
++	IDayTypeResolutionService dayTypeResolutionService,
++	ITimeEntryRepository timeEntryRepository,
++	ITimesheetReminderRepository reminderRepository,
++	IEmailSender emailSender,
++	TimesheetReminderSettings settings) : ITimesheetReminderService
++{
++	public const string Subject = "Timesheet Application - Timesheet Status";
++
++	public async Task<TimesheetReminderResultDto> RunAsync(DateOnly forDate, bool preview, CancellationToken ct = default)
++	{
++		var weekStart = forDate.AddDays(-(((int)forDate.DayOfWeek + 6) % 7)); // Monday
++		var dayIndex = forDate.DayNumber - weekStart.DayNumber;                  // 0 = Monday
++
++		var employees = (await employeeRepository.GetAllAsync(ct))
++			.Where(e => e.IsActive
++				&& !string.IsNullOrWhiteSpace(e.Email)
++				&& DateOnly.FromDateTime(e.CreatedAt) <= forDate
++				// TEST GROUP: when codes are listed, only those people get the email.
++				&& (settings.OnlyEmployeeCodes.Length == 0
++					|| settings.OnlyEmployeeCodes.Any(c => string.Equals(c?.Trim(), e.EmployeeCode, StringComparison.OrdinalIgnoreCase))))
++			.ToList();
++
++		var hoursByEmployee = (await timeEntryRepository.GetForEmployeesAsync(
++				employees.Select(e => e.EmployeeId).ToList(), weekStart, weekStart, ct))
++			.GroupBy(t => t.EmployeeId)
++			.ToDictionary(g => g.Key, g => g.Sum(t => t.HoursByDay[dayIndex]));
++
++		var alreadyReminded = await reminderRepository.GetRemindedEmployeeIdsAsync(forDate, ct);
++		var results = new List<TimesheetReminderItemDto>();
++
++		foreach (var employee in employees.OrderBy(e => e.FullName))
++		{
++			ct.ThrowIfCancellationRequested();
++
++			if (hoursByEmployee.GetValueOrDefault(employee.EmployeeId) > 0) continue;
++
++			var profile = await accessControlService.GetAccessProfileAsync(employee.EmployeeCode, ct);
++			if (!profile.RequiresTimesheet) continue; // same rule as the My Timesheet menu
++
++			var day = (await dayTypeResolutionService.ResolveWeekAsync(employee.EmployeeId, weekStart, ct))
++				.FirstOrDefault(d => d.Date == forDate);
++			if (day is null || day.CapacityHours <= 0) continue; // leave, holiday, week-off
++
++			var email = employee.Email!.Trim();
++			if (alreadyReminded.Contains(employee.EmployeeId))
++			{
++				results.Add(new(employee.EmployeeCode, employee.FullName, email, "AlreadySent"));
++				continue;
++			}
++			if (preview)
++			{
++				results.Add(new(employee.EmployeeCode, employee.FullName, email, "WouldSend"));
++				continue;
++			}
++
++			try
++			{
++				var (html, text) = BuildBody(employee, forDate);
++				await emailSender.SendAsync(email, employee.FullName, Subject, html, text, ct);
++				await reminderRepository.AddAsync(new TimesheetReminderLog
++				{
++					EmployeeId = employee.EmployeeId,
++					ForDate = forDate,
++					SentToEmail = email,
++					SentAt = DateTime.UtcNow,
++				}, ct);
++				await reminderRepository.SaveChangesAsync(ct);
++				results.Add(new(employee.EmployeeCode, employee.FullName, email, "Sent"));
++			}
++			catch (Exception ex) when (ex is not OperationCanceledException)
++			{
++				results.Add(new(employee.EmployeeCode, employee.FullName, email, "Failed", ex.Message));
++			}
++		}
++
++		return new TimesheetReminderResultDto(forDate, preview, employees.Count, results);
++	}
++
++	private (string Html, string Text) BuildBody(Employee employee, DateOnly forDate)
++	{
++		var day = forDate.ToString("dddd, dd MMM yyyy");
++		var name = WebUtility.HtmlEncode(employee.FullName);
++		var url = settings.AppUrl;
++		var link = string.IsNullOrWhiteSpace(url)
++			? ""
++			: "<p><a href=\"" + WebUtility.HtmlEncode(url) + "\">Open the Timesheet Application</a></p>";
++
++		var html = $"""
++			<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#1f2933;line-height:1.5">
++			  <p>Dear {name},</p>
++			  <p>Your timesheet for <b>{day}</b> has no tasks / 0 hours added.</p>
++			  <p>Please add tasks accordingly.</p>
++			  {link}
++			  <p>If you were on leave that day, please set the day status to Leave in your timesheet.</p>
++			  <p>Regards,<br/>Timesheet Application</p>
++			  <p style="font-size:12px;color:#6b7280">This is an automated email. Please do not reply to this email.</p>
++			</div>
++			""";
++
++		var text = $"""
++			Dear {employee.FullName},
++
++			Your timesheet for {day} has no tasks / 0 hours added.
++			Please add tasks accordingly.
++			{(string.IsNullOrWhiteSpace(url) ? "" : $"Open the Timesheet Application: {url}")}
++
++			If you were on leave that day, please set the day status to Leave in your timesheet.
++
++			Regards,
++			Timesheet Application
++
++			This is an automated email. Please do not reply to this email.
++			""";
++		return (html, text);
++	}
++}
++
++/// <summary>DAILY TIMESHEET REMINDER (Dec 2026): "TimesheetReminder" section of appsettings.json.</summary>
++public class TimesheetReminderSettings
++{
++	/// <summary>Master switch for the daily job. Off by default.</summary>
++	public bool Enabled { get; set; }
++
++	/// <summary>Time of day (India time, HH:mm) the emails go out.</summary>
++	public string SendTimeIst { get; set; } = "10:00";
++
++	/// <summary>Days on which no email is sent (the check is for the day before).</summary>
++	public string[] SkipDays { get; set; } = ["Monday"];
++
++	/// <summary>Link shown in the email.</summary>
++	public string AppUrl { get; set; } = "";
++
++	/// <summary>TEST GROUP: employee codes that get the email while testing,
++	/// e.g. ["CBT1268", "CBT1267"]. Empty = everyone (normal use).</summary>
++	public string[] OnlyEmployeeCodes { get; set; } = [];
++}
+diff --git a/MeridianTimesheet/src/Meridian.Domain/Entities/TimesheetReminderLog.cs b/MeridianTimesheet/src/Meridian.Domain/Entities/TimesheetReminderLog.cs
+new file mode 100644
+index 0000000..1cc30ad
+--- /dev/null
++++ b/MeridianTimesheet/src/Meridian.Domain/Entities/TimesheetReminderLog.cs
+@@ -0,0 +1,18 @@
++namespace Meridian.Domain.Entities;
++
++/// <summary>DAILY TIMESHEET REMINDER (Dec 2026): one row per reminder email
++/// sent - an employee is reminded at most once for a given day, even if the
++/// server restarts or the job runs again.</summary>
++public class TimesheetReminderLog
++{
++    public int TimesheetReminderLogId { get; set; }
++    public int EmployeeId { get; set; }
++
++    /// <summary>The day that had no hours (the day before the email).</summary>
++    public DateOnly ForDate { get; set; }
++
++    public required string SentToEmail { get; set; }
++    public DateTime SentAt { get; set; }
++
++    public Employee? Employee { get; set; }
++}
+diff --git a/MeridianTimesheet/src/Meridian.Infrastructure/DependencyInjection.cs b/MeridianTimesheet/src/Meridian.Infrastructure/DependencyInjection.cs
+index f183c5c..4ca340b 100644
+--- a/MeridianTimesheet/src/Meridian.Infrastructure/DependencyInjection.cs
++++ b/MeridianTimesheet/src/Meridian.Infrastructure/DependencyInjection.cs
+@@ -1,4 +1,5 @@
+ using Meridian.Application.Interfaces.Repositories;
++using Meridian.Application.Interfaces.Services;
+ using Meridian.Infrastructure.Persistence;
+ using Meridian.Infrastructure.Repositories;
+ using Microsoft.EntityFrameworkCore;
+@@ -31,6 +32,9 @@ public static class DependencyInjection
+ 		services.AddScoped<IUserStoryRepository, UserStoryRepository>();
+ 		services.AddScoped<IEmployeeWeekOffRepository, EmployeeWeekOffRepository>();
+ 
++		// DAILY TIMESHEET REMINDER (Dec 2026)
++		services.AddScoped<ITimesheetReminderRepository, TimesheetReminderRepository>();
++
+ 		return services;
+     }
+ }
+diff --git a/MeridianTimesheet/src/Meridian.Infrastructure/Persistence/Configurations/TimesheetReminderLogConfiguration.cs b/MeridianTimesheet/src/Meridian.Infrastructure/Persistence/Configurations/TimesheetReminderLogConfiguration.cs
+new file mode 100644
+index 0000000..9dbd738
+--- /dev/null
++++ b/MeridianTimesheet/src/Meridian.Infrastructure/Persistence/Configurations/TimesheetReminderLogConfiguration.cs
+@@ -0,0 +1,20 @@
++using Meridian.Domain.Entities;
++using Microsoft.EntityFrameworkCore;
++using Microsoft.EntityFrameworkCore.Metadata.Builders;
++
++namespace Meridian.Infrastructure.Persistence.Configurations;
++
++/// <summary>DAILY TIMESHEET REMINDER (Dec 2026). Table is created by
++/// "Claude outputs/52_create_timesheet_reminder_log.sql".</summary>
++public class TimesheetReminderLogConfiguration : IEntityTypeConfiguration<TimesheetReminderLog>
++{
++    public void Configure(EntityTypeBuilder<TimesheetReminderLog> builder)
++    {
++        builder.ToTable("Carbynetech_TimesheetReminderLog");
++        builder.HasKey(r => r.TimesheetReminderLogId);
++        builder.Property(r => r.SentToEmail).HasMaxLength(256).IsRequired();
++        builder.HasIndex(r => new { r.EmployeeId, r.ForDate }).IsUnique();
++
++        builder.HasOne(r => r.Employee).WithMany().HasForeignKey(r => r.EmployeeId).OnDelete(DeleteBehavior.Restrict);
++    }
++}
+diff --git a/MeridianTimesheet/src/Meridian.Infrastructure/Persistence/MeridianDbContext.cs b/MeridianTimesheet/src/Meridian.Infrastructure/Persistence/MeridianDbContext.cs
+index 4eee38f..78840bd 100644
+--- a/MeridianTimesheet/src/Meridian.Infrastructure/Persistence/MeridianDbContext.cs
++++ b/MeridianTimesheet/src/Meridian.Infrastructure/Persistence/MeridianDbContext.cs
+@@ -43,6 +43,7 @@ public class MeridianDbContext(DbContextOptions<MeridianDbContext> options) : Db
+     public DbSet<ApprovalEvent> ApprovalEvents => Set<ApprovalEvent>();
+ 
+     public DbSet<Notification> Notifications => Set<Notification>();
++    public DbSet<TimesheetReminderLog> TimesheetReminderLogs => Set<TimesheetReminderLog>(); // DAILY TIMESHEET REMINDER (Dec 2026)
+ 
+ 	protected override void OnModelCreating(ModelBuilder modelBuilder)
+     {
+@@ -76,5 +77,6 @@ public class MeridianDbContext(DbContextOptions<MeridianDbContext> options) : Db
+         modelBuilder.ApplyConfiguration(new ApprovalEventConfiguration());
+ 
+         modelBuilder.ApplyConfiguration(new NotificationConfiguration());
++        modelBuilder.ApplyConfiguration(new TimesheetReminderLogConfiguration()); // DAILY TIMESHEET REMINDER (Dec 2026)
+ 	}
+ }
+diff --git a/MeridianTimesheet/src/Meridian.Infrastructure/Repositories/TimesheetReminderRepository.cs b/MeridianTimesheet/src/Meridian.Infrastructure/Repositories/TimesheetReminderRepository.cs
+new file mode 100644
+index 0000000..56eb0af
+--- /dev/null
++++ b/MeridianTimesheet/src/Meridian.Infrastructure/Repositories/TimesheetReminderRepository.cs
+@@ -0,0 +1,22 @@
++using Meridian.Application.Interfaces.Repositories;
++using Meridian.Domain.Entities;
++using Meridian.Infrastructure.Persistence;
++using Microsoft.EntityFrameworkCore;
++
++namespace Meridian.Infrastructure.Repositories;
++
++/// <summary>DAILY TIMESHEET REMINDER (Dec 2026).</summary>
++public class TimesheetReminderRepository(MeridianDbContext db) : ITimesheetReminderRepository
++{
++	public async Task<HashSet<int>> GetRemindedEmployeeIdsAsync(DateOnly forDate, CancellationToken ct = default) =>
++		(await db.TimesheetReminderLogs
++			.Where(r => r.ForDate == forDate)
++			.Select(r => r.EmployeeId)
++			.ToListAsync(ct))
++		.ToHashSet();
++
++	public async Task AddAsync(TimesheetReminderLog log, CancellationToken ct = default) =>
++		await db.TimesheetReminderLogs.AddAsync(log, ct);
++
++	public Task SaveChangesAsync(CancellationToken ct = default) => db.SaveChangesAsync(ct);
++}

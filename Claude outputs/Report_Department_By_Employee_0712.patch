@@ -1,0 +1,114 @@
+diff --git a/MeridianTimesheet/src/Meridian.Application/DTOs/TeamAndReportsDtos.cs b/MeridianTimesheet/src/Meridian.Application/DTOs/TeamAndReportsDtos.cs
+index 786e4b6..612b6bd 100644
+--- a/MeridianTimesheet/src/Meridian.Application/DTOs/TeamAndReportsDtos.cs
++++ b/MeridianTimesheet/src/Meridian.Application/DTOs/TeamAndReportsDtos.cs
+@@ -59,6 +59,9 @@ public record ReportTaskLineDto(
+ 	string Designation,
+ 	string Department,
+ 	string CustomerName,
++	// REPORT DEPARTMENT (Dec 2026): Department above is now the employee's own
++	// department; this is the department of the customer the hours were logged on.
++	string CustomerDepartment,
+ 	string ProjectCode,
+ 	string ProjectName,
+ 	string UserStory,
+diff --git a/MeridianTimesheet/src/Meridian.Application/Services/ReportsExcelBuilder.cs b/MeridianTimesheet/src/Meridian.Application/Services/ReportsExcelBuilder.cs
+index dfa6ead..4c1457a 100644
+--- a/MeridianTimesheet/src/Meridian.Application/Services/ReportsExcelBuilder.cs
++++ b/MeridianTimesheet/src/Meridian.Application/Services/ReportsExcelBuilder.cs
+@@ -174,11 +174,11 @@ public static class ReportsExcelBuilder
+ 		var sheet = workbook.Worksheets.Add("Task details");
+ 		var headers = new[]
+ 		{
+-			"Week", "Emp code", "Employee", "Designation", "Department", "Customer / Internal", "Project code", "Project",
++			"Week", "Emp code", "Employee", "Designation", "Department", "Customer / Internal", "Customer department", "Project code", "Project",
+ 			"User story", "Task", "Type", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun", "Total H", "Week status",
+ 		};
+ 		WriteHeader(sheet, 1, headers);
+-		var widths = new double[] { 12, 10, 26, 26, 16, 24, 12, 28, 34, 40, 14, 6, 6, 6, 6, 6, 6, 6, 9, 16 };
++		var widths = new double[] { 12, 10, 26, 26, 16, 24, 18, 12, 28, 34, 40, 14, 6, 6, 6, 6, 6, 6, 6, 9, 16 };
+ 		for (var col = 1; col <= widths.Length; col++)
+ 			sheet.Column(col).Width = widths[col - 1];
+ 
+@@ -193,18 +193,19 @@ public static class ReportsExcelBuilder
+ 			sheet.Cell(row, 4).Value = line.Designation;
+ 			sheet.Cell(row, 5).Value = line.Department;
+ 			sheet.Cell(row, 6).Value = line.CustomerName;
+-			sheet.Cell(row, 7).Value = line.ProjectCode;
+-			sheet.Cell(row, 8).Value = line.ProjectName;
+-			sheet.Cell(row, 9).Value = line.UserStory;
+-			sheet.Cell(row, 10).Value = line.Task;
+-			sheet.Cell(row, 11).Value = line.Classification;
++			sheet.Cell(row, 7).Value = line.CustomerDepartment;
++			sheet.Cell(row, 8).Value = line.ProjectCode;
++			sheet.Cell(row, 9).Value = line.ProjectName;
++			sheet.Cell(row, 10).Value = line.UserStory;
++			sheet.Cell(row, 11).Value = line.Task;
++			sheet.Cell(row, 12).Value = line.Classification;
+ 			for (var i = 0; i < 7; i++)
+ 			{
+ 				var h = i < line.HoursByDay.Length ? line.HoursByDay[i] : 0;
+-				if (h != 0) SetHours(sheet.Cell(row, 12 + i), h);
++				if (h != 0) SetHours(sheet.Cell(row, 13 + i), h);
+ 			}
+-			SetHours(sheet.Cell(row, 19), line.TotalHours);
+-			sheet.Cell(row, 20).Value = line.WeekStatus;
++			SetHours(sheet.Cell(row, 20), line.TotalHours);
++			sheet.Cell(row, 21).Value = line.WeekStatus;
+ 			StyleRow(sheet, row, headers.Length, bold: false, fill: null);
+ 		}
+ 		var lastDataRow = row;
+@@ -212,8 +213,8 @@ public static class ReportsExcelBuilder
+ 		row++;
+ 		sheet.Cell(row, 1).Value = "Total";
+ 		for (var i = 0; i < 7; i++)
+-			SetHours(sheet.Cell(row, 12 + i), lines.Sum(l => i < l.HoursByDay.Length ? l.HoursByDay[i] : 0));
+-		SetHours(sheet.Cell(row, 19), lines.Sum(l => l.TotalHours));
++			SetHours(sheet.Cell(row, 13 + i), lines.Sum(l => i < l.HoursByDay.Length ? l.HoursByDay[i] : 0));
++		SetHours(sheet.Cell(row, 20), lines.Sum(l => l.TotalHours));
+ 		StyleRow(sheet, row, headers.Length, bold: true, fill: TotalFill);
+ 
+ 		sheet.SheetView.FreezeRows(1);
+diff --git a/MeridianTimesheet/src/Meridian.Application/Services/ReportsService.cs b/MeridianTimesheet/src/Meridian.Application/Services/ReportsService.cs
+index 2338de0..939bf41 100644
+--- a/MeridianTimesheet/src/Meridian.Application/Services/ReportsService.cs
++++ b/MeridianTimesheet/src/Meridian.Application/Services/ReportsService.cs
+@@ -81,7 +81,10 @@ public class ReportsService(
+ 					if (hours == 0) continue;
+ 					if (!projectById.TryGetValue(entry.ProjectId, out var project)) continue;
+ 					if (!accountById.TryGetValue(project.AccountId, out var account)) continue;
+-					if (departmentId is int filterDept && account.DepartmentId != filterDept) continue;
++					// REPORT DEPARTMENT (Dec 2026): department = the employee's own (main)
++					// department, not the customer's. To revert: use account.DepartmentId here.
++					var employeeDeptId = employeeById.TryGetValue(employeeId, out var emp) ? emp.DepartmentId : 0;
++					if (departmentId is int filterDept && employeeDeptId != filterDept) continue;
+ 
+ 					employeeById.TryGetValue(employeeId, out var employee);
+ 					var storyName = entry.UserStoryId is int sid && storyNames.TryGetValue(sid, out var n) ? n : "";
+@@ -101,8 +104,9 @@ public class ReportsService(
+ 						employee?.EmployeeCode ?? "",
+ 						employee?.FullName ?? "",
+ 						employee?.Designation ?? "",
+-						deptById.TryGetValue(account.DepartmentId, out var d) ? d.Name : "",
++						deptById.TryGetValue(employeeDeptId, out var d) ? d.Name : "",
+ 						account.Name,
++						deptById.TryGetValue(account.DepartmentId, out var cd) ? cd.Name : "",
+ 						project.Code,
+ 						project.Name,
+ 						storyName,
+@@ -227,10 +231,13 @@ public class ReportsService(
+ 					if (!projectById.TryGetValue(entry.ProjectId, out var project)) continue;
+ 					if (!accountById.TryGetValue(project.AccountId, out var account)) continue;
+ 
+-					if (departmentId is int filterDept && account.DepartmentId != filterDept) continue;
++					// REPORT DEPARTMENT (Dec 2026): department = the employee's own (main)
++					// department, not the customer's. To revert: use account.DepartmentId here.
++					var employeeDeptId = employeeById.TryGetValue(employeeId, out var emp) ? emp.DepartmentId : 0;
++					if (departmentId is int filterDept && employeeDeptId != filterDept) continue;
+ 
+ 					contributions.Add(new Contribution(
+-						account.DepartmentId, account.AccountId, entry.ProjectId, entry.ModuleId, entry.TaskId,
++						employeeDeptId, account.AccountId, entry.ProjectId, entry.ModuleId, entry.TaskId,
+ 						employeeId, entry.Classification, hours));
+ 				}
+ 			}
