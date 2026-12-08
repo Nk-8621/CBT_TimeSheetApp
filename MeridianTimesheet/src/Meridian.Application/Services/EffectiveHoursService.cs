@@ -24,6 +24,7 @@ public class EffectiveHoursService(
 {
 	private const int MaxErrorsShown = 50;
 	private const int MaxWeekHours = 168; // 7 x 24
+	private static readonly DateTime ExcelDayZero = new(1899, 12, 31);
 
 	public async Task<EffectiveHoursReportDto> GetAsync(DateOnly from, DateOnly to, int? departmentId, CancellationToken ct = default)
 	{
@@ -234,8 +235,9 @@ public class EffectiveHoursService(
 	{
 		hours = 0;
 		if (cell.DataType == XLDataType.TimeSpan) { hours = (decimal)cell.GetTimeSpan().TotalHours; return true; }
-		// A time cell in a date/clock format: use the full value (days x 24), so 33:12 stays 33.2 h.
-		if (cell.DataType == XLDataType.DateTime) { hours = (decimal)(cell.GetDateTime().ToOADate() * 24); return true; }
+		// A time cell in a date/clock format: use the full value. Excel counts from
+		// 31 Dec 1899 (serial 1 = 1 Jan 1900), so 40:00 (1 day 16 h) -> 40 h, 8:17 -> 8.28 h.
+		if (cell.DataType == XLDataType.DateTime) { hours = (decimal)(cell.GetDateTime() - ExcelDayZero).TotalHours; return true; }
 		if (cell.DataType == XLDataType.Number)
 		{
 			var value = cell.GetDouble();
