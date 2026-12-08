@@ -13,7 +13,7 @@ public interface IEffectiveHoursRepository
 	/// <summary>The latest uploads, newest first (upload history).</summary>
 	Task<IReadOnlyList<EffectiveHoursUpload>> GetRecentUploadsAsync(int take, CancellationToken ct = default);
 
-	/// <summary>Saves the upload and its rows; rows already stored for the same
-	/// employee and day are replaced.</summary>
+	/// <summary>Saves the upload and its rows; anything already stored for the same
+	/// employees between the upload's From and To dates is replaced.</summary>
 	Task SaveUploadAsync(EffectiveHoursUpload upload, IReadOnlyList<EmployeeEffectiveHours> rows, CancellationToken ct = default);
 }

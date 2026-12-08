@@ -34,14 +34,12 @@ public class EffectiveHoursRepository(MeridianDbContext db) : IEffectiveHoursRep
 		db.EffectiveHoursUploads.Add(upload);
 		await db.SaveChangesAsync(ct);
 
-		// Replace what is already stored for the same employees and days.
+		// WEEKLY (Dec 2026): replace everything already stored for these employees
+		// in the upload's dates (the week), so a re-upload never adds up twice.
 		var employeeIds = rows.Select(r => r.EmployeeId).Distinct().ToList();
-		var keys = rows.Select(r => (r.EmployeeId, r.WorkDate)).ToHashSet();
-		var existing = (await db.EffectiveHoursRows
-				.Where(h => employeeIds.Contains(h.EmployeeId) && h.WorkDate >= upload.FromDate && h.WorkDate <= upload.ToDate)
-				.ToListAsync(ct))
-			.Where(h => keys.Contains((h.EmployeeId, h.WorkDate)))
-			.ToList();
+		var existing = await db.EffectiveHoursRows
+			.Where(h => employeeIds.Contains(h.EmployeeId) && h.WorkDate >= upload.FromDate && h.WorkDate <= upload.ToDate)
+			.ToListAsync(ct);
 		db.EffectiveHoursRows.RemoveRange(existing);
 		await db.SaveChangesAsync(ct);
 

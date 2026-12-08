@@ -9,10 +9,11 @@ using Meridian.Domain.Entities;
 namespace Meridian.Application.Services;
 
 /// <summary>
-/// EFFECTIVE HOURS (Dec 2026): Master Data > Effective Hours. HR's Keka
-/// Excel (one row per employee per day: Employee Code, Employee Name, Date,
-/// Effective Hours) is uploaded by an admin; the screen shows each active
-/// employee's timesheet hours next to their effective hours for any dates.
+/// EFFECTIVE HOURS (Dec 2026): Insights > Effective Hours. HR uploads Keka
+/// effective hours once a week: one row per employee with that week's TOTAL
+/// (Employee Code, Employee Name, Effective Hours - no date). The week total is
+/// stored against the week's Monday. The screen compares it with the week's
+/// timesheet total; leave comes from the timesheet.
 /// </summary>
 public class EffectiveHoursService(
 	IEmployeeRepository employeeRepository,
@@ -22,6 +23,7 @@ public class EffectiveHoursService(
 	IDayTypeResolutionService dayTypeResolutionService) : IEffectiveHoursService
 {
 	private const int MaxErrorsShown = 50;
+	private const int MaxWeekHours = 168; // 7 x 24
 
 	public async Task<EffectiveHoursReportDto> GetAsync(DateOnly from, DateOnly to, int? departmentId, CancellationToken ct = default)
 	{
@@ -48,8 +50,11 @@ public class EffectiveHoursService(
 			}
 		}
 
+		// WEEKLY (Dec 2026): the Keka total for the dates (one weekly row per person,
+		// older day-by-day uploads add up the same way).
 		var effective = (await effectiveHoursRepository.GetForRangeAsync(from, to, ct))
-			.ToDictionary(h => (h.EmployeeId, h.WorkDate), h => h.Hours);
+			.GroupBy(h => h.EmployeeId)
+			.ToDictionary(g => g.Key, g => g.Sum(h => h.Hours));
 
 		var dates = new List<DateOnly>();
 		for (var d = from; d <= to; d = d.AddDays(1)) dates.Add(d);
@@ -68,9 +73,9 @@ public class EffectiveHoursService(
 				e.FullName,
 				e.Designation,
 				deptById.TryGetValue(e.DepartmentId, out var dept) ? dept.Name : "—",
+				effective.TryGetValue(e.EmployeeId, out var h) ? h : null,
 				dates.Select(d => new EffectiveHoursDayDto(
 					d,
-					effective.TryGetValue((e.EmployeeId, d), out var h) ? h : null,
 					timesheetHours.GetValueOrDefault((e.EmployeeId, d)),
 					dayTypes.GetValueOrDefault((e.EmployeeId, d), "W"))).ToList()))
 			.OrderBy(r => r.FullName)
@@ -99,61 +104,59 @@ public class EffectiveHoursService(
 		// Header row: the first row that has "Employee Code" in it.
 		var headerRow = sheet.RowsUsed().FirstOrDefault(r => r.CellsUsed().Any(c => Norm(c.GetString()) == "employeecode"));
 		if (headerRow is null)
-			return new EffectiveHoursImportResultDto(0, null, null, ["Couldn't find the header row - it needs the columns Employee Code, Date and Effective Hours (see the template)."]);
+			return new EffectiveHoursImportResultDto(0, null, null, ["Couldn't find the header row - it needs the columns Employee Code and Effective Hours (see the template)."]);
 
-		int codeCol = 0, dateCol = 0, hoursCol = 0;
+		int codeCol = 0, hoursCol = 0;
 		foreach (var cell in headerRow.CellsUsed())
 		{
 			var h = Norm(cell.GetString());
 			var col = cell.Address.ColumnNumber;
 			if (h == "employeecode") codeCol = col;
-			else if (h == "date" || h == "attendancedate") dateCol = col;
 			else if (h.StartsWith("effectivehours")) hoursCol = col;
 		}
-		if (codeCol == 0 || dateCol == 0 || hoursCol == 0)
-			return new EffectiveHoursImportResultDto(0, null, null, ["The header row needs the columns Employee Code, Date and Effective Hours (see the template)."]);
+		if (codeCol == 0 || hoursCol == 0)
+			return new EffectiveHoursImportResultDto(0, null, null, ["The header row needs the columns Employee Code and Effective Hours (see the template)."]);
+		// The old day-by-day template had a Date column - it would keep only one day per person.
+		if (headerRow.CellsUsed().Any(c => Norm(c.GetString()) is "date" or "attendancedate"))
+			return new EffectiveHoursImportResultDto(0, null, null, ["This file has a Date column (the old day-by-day template). Please use the weekly template: Employee Code, Employee Name, Effective Hours (the week's total)."]);
 
-		// WEEKLY UPLOAD: one file per week - rows for other dates are skipped.
+		// WEEKLY UPLOAD: the file is for the week selected on the screen.
 		weekStart = MondayOf(weekStart);
 		var weekEnd = weekStart.AddDays(6);
 
-		// Same employee and day twice in the file: the last row wins.
-		var byKey = new Dictionary<(int EmployeeId, DateOnly Date), decimal>();
+		// Same employee twice in the file: the last row wins.
+		var byEmployee = new Dictionary<int, decimal>();
 		foreach (var row in sheet.RowsUsed().Where(r => r.RowNumber() > headerRow.RowNumber()))
 		{
 			var n = row.RowNumber();
 			var code = row.Cell(codeCol).GetString().Trim();
-			var dateCell = row.Cell(dateCol);
 			var hoursCell = row.Cell(hoursCol);
-			if (code.Length == 0 && dateCell.IsEmpty() && hoursCell.IsEmpty()) continue; // blank row
+			if (code.Length == 0 && hoursCell.IsEmpty()) continue; // blank row
 
 			if (!employeesByCode.TryGetValue(code, out var employee)) { AddError(errors, $"Row {n}: employee code '{code}' not found."); continue; }
-			if (!TryReadDate(dateCell, out var date)) { AddError(errors, $"Row {n}: date '{dateCell.GetString()}' is not a valid date."); continue; }
-			if (!TryReadHours(hoursCell, out var hours)) { AddError(errors, $"Row {n}: effective hours '{hoursCell.GetString()}' is not valid (use a number, e.g. 8.5)."); continue; }
-			if (hours < 0 || hours > 24) { AddError(errors, $"Row {n}: effective hours must be between 0 and 24."); continue; }
-			if (date < weekStart || date > weekEnd) { AddError(errors, $"Row {n}: {date:dd MMM yyyy} is outside the week {weekStart:dd MMM} – {weekEnd:dd MMM yyyy}."); continue; }
+			if (!TryReadHours(hoursCell, out var hours)) { AddError(errors, $"Row {n}: effective hours '{hoursCell.GetString()}' is not valid (use h:mm, e.g. 42:30)."); continue; }
+			if (hours < 0 || hours > MaxWeekHours) { AddError(errors, $"Row {n}: effective hours must be between 0 and {MaxWeekHours} for a week."); continue; }
 
-			byKey[(employee.EmployeeId, date)] = Math.Round(hours, 2);
+			byEmployee[employee.EmployeeId] = Math.Round(hours, 2);
 		}
 
-		if (byKey.Count == 0)
+		if (byEmployee.Count == 0)
 			return new EffectiveHoursImportResultDto(0, null, null, errors.Count > 0 ? errors : ["The file has no data rows."]);
 
-		var fromDate = byKey.Keys.Min(k => k.Date);
-		var toDate = byKey.Keys.Max(k => k.Date);
 		var upload = new EffectiveHoursUpload
 		{
 			FileName = Path.GetFileName(fileName).Length > 260 ? Path.GetFileName(fileName)[..260] : Path.GetFileName(fileName),
-			FromDate = fromDate,
-			ToDate = toDate,
-			RowCount = byKey.Count,
+			FromDate = weekStart,
+			ToDate = weekEnd,
+			RowCount = byEmployee.Count,
 			UploadedByEmployeeId = uploader.EmployeeId,
 			UploadedAt = DateTime.UtcNow,
 		};
-		var rows = byKey.Select(kv => new EmployeeEffectiveHours { EmployeeId = kv.Key.EmployeeId, WorkDate = kv.Key.Date, Hours = kv.Value }).ToList();
+		// One row per employee: the week's total, stored against the week's Monday.
+		var rows = byEmployee.Select(kv => new EmployeeEffectiveHours { EmployeeId = kv.Key, WorkDate = weekStart, Hours = kv.Value }).ToList();
 		await effectiveHoursRepository.SaveUploadAsync(upload, rows, ct);
 
-		return new EffectiveHoursImportResultDto(rows.Count, fromDate, toDate, errors);
+		return new EffectiveHoursImportResultDto(rows.Count, weekStart, weekEnd, errors);
 	}
 
 	public async Task<IReadOnlyList<EffectiveHoursUploadInfoDto>> GetRecentUploadsAsync(int take, CancellationToken ct = default) =>
@@ -165,8 +168,8 @@ public class EffectiveHoursService(
 	{
 		using var workbook = new XLWorkbook();
 		var sheet = workbook.Worksheets.Add("Effective Hours");
-		string[] headers = ["Employee Code", "Employee Name", "Date", "Effective Hours"];
-		double[] widths = [16, 28, 16, 18];
+		string[] headers = ["Employee Code", "Employee Name", "Effective Hours"];
+		double[] widths = [16, 30, 18];
 		for (var c = 1; c <= headers.Length; c++)
 		{
 			var cell = sheet.Cell(1, c);
@@ -176,27 +179,22 @@ public class EffectiveHoursService(
 			cell.Style.Fill.BackgroundColor = XLColor.FromHtml("#1F4E79");
 			sheet.Column(c).Width = widths[c - 1];
 		}
-		// Example rows (blue) - HR replaces them.
-		// Effective Hours as h:mm, exactly as Keka shows it (8h 17m -> 8:17).
-		object[][] examples =
+		// Example rows (blue) - HR replaces them. Effective Hours = the WEEK's total as h:mm.
+		(string Code, string Name, TimeSpan Hours)[] examples =
 		[
-			["CBT0001", "Employee 1", new DateTime(2026, 11, 30), new TimeSpan(8, 17, 0)],
-			["CBT0001", "Employee 1", new DateTime(2026, 12, 1), new TimeSpan(7, 45, 0)],
-			["CBT0002", "Employee 2", new DateTime(2026, 11, 30), new TimeSpan(9, 0, 0)],
+			("CBT0001", "Employee 1", new TimeSpan(42, 30, 0)),
+			("CBT0002", "Employee 2", new TimeSpan(33, 12, 0)),
+			("CBT0003", "Employee 3", new TimeSpan(40, 0, 0)),
 		];
 		for (var r = 0; r < examples.Length; r++)
 		{
-			sheet.Cell(r + 2, 1).Value = (string)examples[r][0];
-			sheet.Cell(r + 2, 2).Value = (string)examples[r][1];
-			sheet.Cell(r + 2, 3).Value = (DateTime)examples[r][2];
-			sheet.Cell(r + 2, 4).Value = (TimeSpan)examples[r][3];
-			for (var c = 1; c <= 4; c++) sheet.Cell(r + 2, c).Style.Font.FontColor = XLColor.FromHtml("#0000FF");
+			sheet.Cell(r + 2, 1).Value = examples[r].Code;
+			sheet.Cell(r + 2, 2).Value = examples[r].Name;
+			sheet.Cell(r + 2, 3).Value = examples[r].Hours;
+			for (var c = 1; c <= 3; c++) sheet.Cell(r + 2, c).Style.Font.FontColor = XLColor.FromHtml("#0000FF");
 		}
 		for (var r = 2; r <= 1000; r++)
-		{
-			sheet.Cell(r, 3).Style.DateFormat.Format = "dd-MMM-yyyy";
-			sheet.Cell(r, 4).Style.NumberFormat.Format = "[h]:mm";
-		}
+			sheet.Cell(r, 3).Style.NumberFormat.Format = "[h]:mm";
 		sheet.SheetView.FreezeRows(1);
 
 		var help = workbook.Worksheets.Add("Instructions");
@@ -204,15 +202,13 @@ public class EffectiveHoursService(
 		[
 			"How to fill this file (one file per week)",
 			"",
-			"1. One row per employee per day of ONE week (Monday to Sunday), on the \"Effective Hours\" sheet. Keep the header row.",
+			"1. One row per employee, on the \"Effective Hours\" sheet. Keep the header row.",
 			"2. Employee Code: the Carbynetech code, e.g. CBT1268. Rows are matched to employees by this code.",
 			"3. Employee Name: for reference only.",
-			"4. Date: the attendance date, e.g. 30-Nov-2026.",
-			"5. Effective Hours: Keka effective hours for that day as hours:minutes, e.g. 8h 17m = 8:17, 7h 45m = 7:45, 9h = 9:00. (A decimal like 8.5 is also accepted.)",
-			"6. Leave out days with no effective hours (leave, holiday, week-off), or enter 0.",
-			"7. Rows 2-4 are examples (blue text). Replace them with real data.",
+			"4. Effective Hours: the employee's TOTAL Keka effective hours for the week, as hours:minutes, e.g. 42:30 or 33:12. (A decimal like 42.5 is also accepted.)",
+			"5. Rows 2-4 are examples (blue text). Replace them with real data.",
 			"",
-			"Upload it in Insights > Effective Hours with that week selected. Uploading again for the same week replaces the earlier hours.",
+			"Upload it in Insights > Effective Hours with the right week selected. Uploading again for the same week replaces the earlier hours.",
 		];
 		for (var i = 0; i < lines.Length; i++) help.Cell(i + 1, 1).Value = lines[i];
 		help.Cell(1, 1).Style.Font.Bold = true;
@@ -233,31 +229,13 @@ public class EffectiveHoursService(
 
 	private static string Norm(string s) => new string(s.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
 
-	private static readonly string[] DateFormats =
-		["dd-MMM-yyyy", "d-MMM-yyyy", "dd-MM-yyyy", "d-M-yyyy", "dd/MM/yyyy", "d/M/yyyy", "yyyy-MM-dd", "dd MMM yyyy", "d MMM yyyy", "dd.MM.yyyy"];
-
-	private static bool TryReadDate(IXLCell cell, out DateOnly date)
-	{
-		date = default;
-		if (cell.DataType == XLDataType.DateTime) { date = DateOnly.FromDateTime(cell.GetDateTime()); return true; }
-		if (cell.DataType == XLDataType.Number)
-		{
-			var serial = cell.GetDouble(); // Excel date serial
-			if (serial < 1 || serial > 2958465) return false;
-			date = DateOnly.FromDateTime(DateTime.FromOADate(serial));
-			return true;
-		}
-		var text = cell.GetString().Trim();
-		if (DateTime.TryParseExact(text, DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt)) { date = DateOnly.FromDateTime(dt); return true; }
-		return false;
-	}
-
 	// "8.5", "8:30", "08:30:00", "8h 30m", "8 hrs 30 mins", or an Excel time / number cell.
 	private static bool TryReadHours(IXLCell cell, out decimal hours)
 	{
 		hours = 0;
 		if (cell.DataType == XLDataType.TimeSpan) { hours = (decimal)cell.GetTimeSpan().TotalHours; return true; }
-		if (cell.DataType == XLDataType.DateTime) { hours = (decimal)cell.GetDateTime().TimeOfDay.TotalHours; return true; }
+		// A time cell in a date/clock format: use the full value (days x 24), so 33:12 stays 33.2 h.
+		if (cell.DataType == XLDataType.DateTime) { hours = (decimal)(cell.GetDateTime().ToOADate() * 24); return true; }
 		if (cell.DataType == XLDataType.Number)
 		{
 			var value = cell.GetDouble();
@@ -285,6 +263,6 @@ public class EffectiveHoursService(
 		return false;
 	}
 
-	private static readonly Regex ColonPattern = new(@"^(\d{1,2}):(\d{2})(?::\d{2})?$", RegexOptions.Compiled);
+	private static readonly Regex ColonPattern = new(@"^(\d{1,3}):(\d{2})(?::\d{2})?$", RegexOptions.Compiled);
 	private static readonly Regex HoursMinutesPattern = new(@"^(?:(\d+(?:\.\d+)?)\s*h(?:rs?|ours?)?)?\s*(?:(\d+)\s*m(?:ins?|inutes?)?)?$", RegexOptions.Compiled);
 }
