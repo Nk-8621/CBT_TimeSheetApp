@@ -39,9 +39,10 @@ public class TimesheetReminderService(
 			.Where(e => e.IsActive
 				&& !string.IsNullOrWhiteSpace(e.Email)
 				&& DateOnly.FromDateTime(e.CreatedAt) <= forDate
+				// NEVER NOTIFY: people listed in Common/NotifyExclusions.cs.
+				&& !settings.IsExcluded(e.EmployeeCode)
 				// TEST GROUP: when codes are listed, only those people get the email.
-				&& (settings.OnlyEmployeeCodes.Length == 0
-					|| settings.OnlyEmployeeCodes.Any(c => string.Equals(c?.Trim(), e.EmployeeCode, StringComparison.OrdinalIgnoreCase))))
+				&& Meridian.Application.Common.NotifyTestGroup.Allows(e.EmployeeCode))
 			.ToList();
 
 		var hoursByEmployee = (await timeEntryRepository.GetForEmployeesAsync(
@@ -154,7 +155,10 @@ public class TimesheetReminderSettings
 	/// <summary>Link shown in the email.</summary>
 	public string AppUrl { get; set; } = "";
 
-	/// <summary>TEST GROUP: employee codes that get the email while testing,
-	/// e.g. ["CBT1268", "CBT1267"]. Empty = everyone (normal use).</summary>
-	public string[] OnlyEmployeeCodes { get; set; } = [];
+	// Employee lists are kept in code, not here (no employee codes in appsettings.json):
+	//   test group  -> Meridian.Application/Common/NotifyTestGroup.cs
+	//   never email -> Meridian.Application/Common/NotifyExclusions.cs
+
+	/// <summary>NEVER NOTIFY (Dec 2026): true for anyone in Common/NotifyExclusions.cs.</summary>
+	public bool IsExcluded(string employeeCode) => Meridian.Application.Common.NotifyExclusions.Contains(employeeCode);
 }

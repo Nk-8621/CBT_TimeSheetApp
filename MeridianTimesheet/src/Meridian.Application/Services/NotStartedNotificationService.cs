@@ -11,7 +11,7 @@ namespace Meridian.Application.Services;
 /// listed person whose week is still Not Started - the status is worked out
 /// again here, the same way Team Compliance does, so someone who started
 /// in the meantime is skipped. Uses the same email sender and test group
-/// (TimesheetReminder:OnlyEmployeeCodes) as the daily reminder.
+/// (Common/NotifyTestGroup.cs) as the daily reminder.
 /// </summary>
 public class NotStartedNotificationService(
 	ITeamService teamService,
@@ -43,13 +43,17 @@ public class NotStartedNotificationService(
 			if (!employeesByCode.TryGetValue(code, out var employee) || !employee.IsActive) continue;
 
 			var email = employee.Email?.Trim() ?? "";
+			if (settings.IsExcluded(code))
+			{
+				items.Add(new(code, employee.FullName, email, "Excluded")); // NEVER NOTIFY list
+				continue;
+			}
 			if (!notStarted.Contains(code))
 			{
 				items.Add(new(code, employee.FullName, email, "NoLongerNotStarted"));
 				continue;
 			}
-			if (settings.OnlyEmployeeCodes.Length > 0
-				&& !settings.OnlyEmployeeCodes.Any(c => string.Equals(c?.Trim(), code, StringComparison.OrdinalIgnoreCase)))
+			if (!Meridian.Application.Common.NotifyTestGroup.Allows(code))
 			{
 				items.Add(new(code, employee.FullName, email, "NotInTestGroup"));
 				continue;

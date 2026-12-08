@@ -18,7 +18,8 @@ public class EffectiveHoursService(
 	IEmployeeRepository employeeRepository,
 	IMasterDataRepository masterDataRepository,
 	ITimeEntryRepository timeEntryRepository,
-	IEffectiveHoursRepository effectiveHoursRepository) : IEffectiveHoursService
+	IEffectiveHoursRepository effectiveHoursRepository,
+	IDayTypeResolutionService dayTypeResolutionService) : IEffectiveHoursService
 {
 	private const int MaxErrorsShown = 50;
 
@@ -53,6 +54,14 @@ public class EffectiveHoursService(
 		var dates = new List<DateOnly>();
 		for (var d = from; d <= to; d = d.AddDays(1)) dates.Add(d);
 
+		// LEAVE DAYS (Dec 2026): each day's type (leave, holiday, week-off ...),
+		// the same way Team Compliance works it out, so leave shows with 0 hours.
+		var dayTypes = new Dictionary<(int EmployeeId, DateOnly Date), string>();
+		foreach (var e in employees)
+			for (var w = weekFrom; w <= weekTo; w = w.AddDays(7))
+				foreach (var dt in await dayTypeResolutionService.ResolveWeekAsync(e.EmployeeId, w, ct))
+					dayTypes[(e.EmployeeId, dt.Date)] = dt.DayType;
+
 		var rows = employees
 			.Select(e => new EffectiveHoursRowDto(
 				e.EmployeeCode,
@@ -62,7 +71,8 @@ public class EffectiveHoursService(
 				dates.Select(d => new EffectiveHoursDayDto(
 					d,
 					effective.TryGetValue((e.EmployeeId, d), out var h) ? h : null,
-					timesheetHours.GetValueOrDefault((e.EmployeeId, d)))).ToList()))
+					timesheetHours.GetValueOrDefault((e.EmployeeId, d)),
+					dayTypes.GetValueOrDefault((e.EmployeeId, d), "W"))).ToList()))
 			.OrderBy(r => r.FullName)
 			.ToList();
 

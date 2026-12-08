@@ -12,7 +12,8 @@ public class TeamService(
 	ITimeEntryRepository timeEntryRepository,
 	IWeekRecordRepository weekRecordRepository,
 	IMasterDataRepository masterDataRepository,
-	IDayTypeResolutionService dayTypeResolutionService) : ITeamService
+	IDayTypeResolutionService dayTypeResolutionService,
+	TimesheetReminderSettings reminderSettings) : ITeamService
 {
 	public async Task<IReadOnlyList<TeamComplianceRowDto>> GetComplianceForManagerAsync(string managerEmployeeCode, DateOnly weekStart, CancellationToken ct = default)
 	{
@@ -73,7 +74,8 @@ public class TeamService(
 				status, total, hasLogged,
 				dailyHours, dayTypeDtos.Select(d => d.DayType).ToArray(),
 				dayTypeDtos.Select(d => d.RequestType).ToArray(), capacity,
-				billable, partialBillable, nonBillable
+				billable, partialBillable, nonBillable,
+				reminderSettings.IsExcluded(employee.EmployeeCode)
 			));
 		}
 		return rows.OrderBy(r => r.FullName).ToList();

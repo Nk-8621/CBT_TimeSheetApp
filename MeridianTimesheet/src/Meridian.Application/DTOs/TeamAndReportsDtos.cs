@@ -14,7 +14,9 @@ public record TeamComplianceRowDto(
 	decimal CapacityHours,
 	decimal BillableHours,
 	decimal PartialBillableHours,
-	decimal NonBillableHours
+	decimal NonBillableHours,
+	// NEVER NOTIFY (Dec 2026): in Common/NotifyExclusions.cs - not offered in the Notify box.
+	bool ExcludedFromNotify = false
 );
 
 public record ProjectHoursReportRowDto(
