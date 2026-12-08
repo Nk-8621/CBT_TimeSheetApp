@@ -30,6 +30,11 @@ public class Employee
     public Guid? EntraObjectId { get; set; }
 
     public bool IsActive { get; set; } = true;
+
+    /// <summary>CLIENT LOCATION (Dec 2026): works at a client location - no
+    /// timesheet here, left out of Reports, Team Compliance, Effective Hours
+    /// and reminder emails. Column added by "Claude outputs/55_add_client_location.sql".</summary>
+    public bool IsAtClientLocation { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
 

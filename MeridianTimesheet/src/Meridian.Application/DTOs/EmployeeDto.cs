@@ -13,7 +13,8 @@ public record EmployeeDto(
     string? ManagerName,
 	bool IsActive,
 	int? PrimaryAccountId = null,
-	string? Email = null
+	string? Email = null,
+	bool IsAtClientLocation = false // CLIENT LOCATION (Dec 2026)
 );
 
 public record RoleDto(string Code, string Name, IReadOnlyList<string> AllowedNavKeys);

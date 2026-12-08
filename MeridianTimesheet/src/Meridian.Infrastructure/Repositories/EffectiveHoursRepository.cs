@@ -20,6 +20,13 @@ public class EffectiveHoursRepository(MeridianDbContext db) : IEffectiveHoursRep
 			.OrderByDescending(u => u.UploadedAt)
 			.ToListAsync(ct);
 
+	public async Task<IReadOnlyList<EffectiveHoursUpload>> GetRecentUploadsAsync(int take, CancellationToken ct = default) =>
+		await db.EffectiveHoursUploads.AsNoTracking()
+			.Include(u => u.UploadedBy)
+			.OrderByDescending(u => u.UploadedAt)
+			.Take(take)
+			.ToListAsync(ct);
+
 	public async Task SaveUploadAsync(EffectiveHoursUpload upload, IReadOnlyList<EmployeeEffectiveHours> rows, CancellationToken ct = default)
 	{
 		await using var tx = await db.Database.BeginTransactionAsync(ct);

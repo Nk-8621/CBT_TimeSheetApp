@@ -51,6 +51,8 @@ public class TeamService(
 			// data in (e.g. looking back at a week before they left) - otherwise
 			// they'd sit in every future week's "logged nothing" warning forever.
 			if (!employee.IsActive && entries.Count == 0 && week is null) continue;
+			// CLIENT LOCATION (Dec 2026): not part of Team Compliance.
+			if (employee.IsAtClientLocation) continue;
 			var dayTypeDtos = await dayTypeResolutionService.ResolveWeekAsync(employee.EmployeeId, weekStart, ct);
 
 			var dailyHours = new decimal[7];

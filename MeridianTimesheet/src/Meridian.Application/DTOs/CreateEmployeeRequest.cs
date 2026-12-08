@@ -33,7 +33,9 @@ namespace Meridian.Application.DTOs
 		string Email,
 		string Designation,
 		int DepartmentId,
-		string ManagerEmployeeCode
+		string ManagerEmployeeCode,
+		// CLIENT LOCATION (Dec 2026): null = leave unchanged.
+		bool? IsAtClientLocation = null
 	);
 
 	/// <summary>Replaces an employee's full set of Project allocations in one

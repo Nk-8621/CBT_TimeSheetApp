@@ -84,7 +84,8 @@ public class EmployeeService(IEmployeeRepository employeeRepository, IMasterData
 		managerName,
 		employee.IsActive,
 		employee.PrimaryAccountId,
-		employee.Email
+		employee.Email,
+		employee.IsAtClientLocation
 		);
 	}
 
@@ -201,6 +202,7 @@ public class EmployeeService(IEmployeeRepository employeeRepository, IMasterData
 		employee.Designation = request.Designation.Trim();
 		employee.DepartmentId = request.DepartmentId;
 		employee.ManagerEmployeeId = manager.EmployeeId;
+		if (request.IsAtClientLocation is bool atClient) employee.IsAtClientLocation = atClient; // CLIENT LOCATION (Dec 2026)
 		employee.UpdatedAt = DateTime.UtcNow;
 
 		await employeeRepository.SaveChangesAsync(ct);

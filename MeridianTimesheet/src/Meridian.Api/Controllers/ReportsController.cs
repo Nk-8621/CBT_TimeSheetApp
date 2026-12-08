@@ -21,7 +21,8 @@ public class ReportsController(IReportsService reportsService, IEmployeeService 
 			? await employeeService.GetAllAsync(ct)
 			: await employeeService.GetDirectReportsAsync(currentUser.EmployeeCode, ct);
 
-		var employeeIds = scopeEmployees.Select(e => e.Id).ToList();
+		// CLIENT LOCATION (Dec 2026): their hours are left out of all reports.
+		var employeeIds = scopeEmployees.Where(e => !e.IsAtClientLocation).Select(e => e.Id).ToList();
 		return Ok(await reportsService.GetProjectHoursAsync(employeeIds, weekStart, ct));
 	}
 
@@ -43,7 +44,8 @@ public class ReportsController(IReportsService reportsService, IEmployeeService 
 			? await employeeService.GetAllAsync(ct)
 			: await employeeService.GetDirectReportsAsync(currentUser.EmployeeCode, ct);
 
-		var employeeIds = scopeEmployees.Select(e => e.Id).ToList();
+		// CLIENT LOCATION (Dec 2026): their hours are left out of all reports.
+		var employeeIds = scopeEmployees.Where(e => !e.IsAtClientLocation).Select(e => e.Id).ToList();
 		return Ok(await reportsService.GetSummaryAsync(employeeIds, weekFrom, weekTo, departmentId, approvalStatus, ct, from, to));
 	}
 
@@ -62,7 +64,8 @@ public class ReportsController(IReportsService reportsService, IEmployeeService 
 			? await employeeService.GetAllAsync(ct)
 			: await employeeService.GetDirectReportsAsync(currentUser.EmployeeCode, ct);
 
-		var employeeIds = scopeEmployees.Select(e => e.Id).ToList();
+		// CLIENT LOCATION (Dec 2026): their hours are left out of all reports.
+		var employeeIds = scopeEmployees.Where(e => !e.IsAtClientLocation).Select(e => e.Id).ToList();
 		var summary = await reportsService.GetSummaryAsync(employeeIds, weekFrom, weekTo, departmentId, approvalStatus, ct, from, to);
 
 		// The details shown at the top of the Summary sheet.

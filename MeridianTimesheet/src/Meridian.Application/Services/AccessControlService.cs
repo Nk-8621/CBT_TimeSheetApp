@@ -26,7 +26,8 @@ public class AccessControlService(IEmployeeRepository employeeRepository) : IAcc
 
 		var isSeniorLeadership = isTopOfHierarchy
 			|| SeniorLeadershipDesignations.Any(d => employee.Designation.Contains(d, StringComparison.OrdinalIgnoreCase));
-		var requiresTimesheet = !isSeniorLeadership;
+		// CLIENT LOCATION (Dec 2026): people at a client location don't fill timesheets here.
+		var requiresTimesheet = !isSeniorLeadership && !employee.IsAtClientLocation;
 
 		// If I'm at the top of the hierarchy, my direct reports' submissions
 		// skip Level 1 entirely and come straight to me as a Level 2 action
@@ -60,6 +61,8 @@ public class AccessControlService(IEmployeeRepository employeeRepository) : IAcc
 		// Request approval is Level 1 only - there's no Level 2 step for these.
 		if (isLevel1ApproverForSomeone) nav.Add("reqap");
 		if (isLevel1ApproverForSomeone || isLevel2ApproverForSomeone || isAdmin) { nav.Add("team"); nav.Add("rep"); }
+		// EFFECTIVE HOURS (Dec 2026): Insights > Effective Hours, admins only.
+		if (isAdmin) nav.Add("eff");
 		if (isAdmin) nav.Add("mast");
 		nav.Add("notif");
 

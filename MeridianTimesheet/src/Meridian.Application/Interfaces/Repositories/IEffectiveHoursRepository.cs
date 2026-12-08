@@ -10,6 +10,9 @@ public interface IEffectiveHoursRepository
 	/// <summary>Uploads whose dates overlap from..to, newest first.</summary>
 	Task<IReadOnlyList<EffectiveHoursUpload>> GetUploadsOverlappingAsync(DateOnly from, DateOnly to, CancellationToken ct = default);
 
+	/// <summary>The latest uploads, newest first (upload history).</summary>
+	Task<IReadOnlyList<EffectiveHoursUpload>> GetRecentUploadsAsync(int take, CancellationToken ct = default);
+
 	/// <summary>Saves the upload and its rows; rows already stored for the same
 	/// employee and day are replaced.</summary>
 	Task SaveUploadAsync(EffectiveHoursUpload upload, IReadOnlyList<EmployeeEffectiveHours> rows, CancellationToken ct = default);
