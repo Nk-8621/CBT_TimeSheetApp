@@ -91,7 +91,7 @@ public class NotStartedNotificationService(
 			  <p>Please add your tasks for the week and submit it for approval.</p>
 			  {link}
 			  <p>If you were on leave, please set those days to Leave in your timesheet.</p>
-			  <p>Regards,<br/>Timesheet Application</p>
+			  <p>Regards,<br/>Carbynetech India Pvt Ltd</p>
 			  <p style="font-size:12px;color:#6b7280">This is an automated email. Please do not reply to this email.</p>
 			</div>
 			""";
@@ -106,7 +106,7 @@ public class NotStartedNotificationService(
 			If you were on leave, please set those days to Leave in your timesheet.
 
 			Regards,
-			Timesheet Application
+			Carbynetech India Pvt Ltd
 
 			This is an automated email. Please do not reply to this email.
 			""";
