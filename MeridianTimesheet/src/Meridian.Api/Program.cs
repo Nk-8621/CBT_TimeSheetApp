@@ -53,6 +53,8 @@ builder.Services.AddScoped<INotStartedNotificationService, NotStartedNotificatio
 builder.Services.AddScoped<ITimesheetStatusNotificationService, TimesheetStatusNotificationService>();
 // EFFECTIVE HOURS (Dec 2026): Master Data > Effective Hours (Keka file upload).
 builder.Services.AddScoped<IEffectiveHoursService, EffectiveHoursService>();
+// RESOURCE UTILISATION (Dec 2026): Insights > Resource Utilisation.
+builder.Services.AddScoped<IResourceUtilisationService, ResourceUtilisationService>();
 
 builder.Services.AddInfrastructure(builder.Configuration);
 

@@ -63,9 +63,12 @@ public class AccessControlService(IEmployeeRepository employeeRepository) : IAcc
 		if (isLevel1ApproverForSomeone || isLevel2ApproverForSomeone || isAdmin) { nav.Add("team"); nav.Add("rep"); }
 		// EFFECTIVE HOURS (Dec 2026): Insights > Effective Hours, admins only.
 		if (isAdmin) nav.Add("eff");
+		// RESOURCE UTILISATION (Dec 2026): Insights > Resource Utilisation - only the people in
+		// Common/ResourceUtilisationAccess.cs for now (empty list = all admins).
+		if (Meridian.Application.Common.ResourceUtilisationAccess.Allows(employee.EmployeeCode, isAdmin)) nav.Add("util");
 		if (isAdmin) nav.Add("mast");
 		nav.Add("notif");
 
 		return new AccessProfileDto(employee.EmployeeCode, isAdmin, requiresTimesheet, isLevel1ApproverForSomeone, isLevel2ApproverForSomeone, nav);
 	}
-}
+}
