@@ -110,6 +110,19 @@ public class TimesheetReminderService(
 			? ""
 			: "<p><a href=\"" + WebUtility.HtmlEncode(url) + "\">Open the Timesheet Application</a></p>";
 
+		// COLOURED EMAIL (Dec 2026) - kept for later. To use it: uncomment Common/EmailLayout.cs and
+		// replace the "var html" below with these lines.
+		// var html = Meridian.Application.Common.EmailLayout.Build(
+		// 	"Daily timesheet reminder",
+		// 	Meridian.Application.Common.EmailLayout.DailyReminder,
+		// 	employee.FullName,
+		// 	"Date",
+		// 	day,
+		// 	"No tasks / 0 hours added",
+		// 	Meridian.Application.Common.EmailLayout.P("Your timesheet for this day has no tasks / 0 hours added. Please add tasks accordingly.")
+		// 	+ Meridian.Application.Common.EmailLayout.P("If you were on leave that day, please set the day status to Leave in your timesheet."),
+		// 	url);
+
 		var html = $"""
 			<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#1f2933;line-height:1.5">
 			  <p>Dear {name},</p>

@@ -88,6 +88,19 @@ public class NotStartedNotificationService(
 			? ""
 			: "<p><a href=\"" + WebUtility.HtmlEncode(url) + "\">Open the Timesheet Application</a></p>";
 
+		// COLOURED EMAIL (Dec 2026) - kept for later. To use it: uncomment Common/EmailLayout.cs and
+		// replace the "var html" below with these lines.
+		// var html = Meridian.Application.Common.EmailLayout.Build(
+		// 	"Weekly timesheet reminder",
+		// 	Meridian.Application.Common.EmailLayout.NotStarted,
+		// 	fullName,
+		// 	"Week",
+		// 	weekLabel,
+		// 	"Not Started",
+		// 	Meridian.Application.Common.EmailLayout.P("Please add your tasks for the week and submit it for approval.")
+		// 	+ Meridian.Application.Common.EmailLayout.P("If you were on leave, please set those days to Leave in your timesheet."),
+		// 	url);
+
 		var html = $"""
 			<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#1f2933;line-height:1.5">
 			  <p>Dear {name},</p>

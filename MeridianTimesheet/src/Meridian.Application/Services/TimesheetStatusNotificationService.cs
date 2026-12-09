@@ -72,6 +72,18 @@ public class TimesheetStatusNotificationService(
 	{
 		var name = WebUtility.HtmlEncode(fullName);
 		var week = WebUtility.HtmlEncode(weekLabel);
+		// COLOURED EMAIL (Dec 2026) - kept for later. To use it: uncomment Common/EmailLayout.cs and
+		// replace the "var html" below with these lines.
+		// var html = EmailLayout.Build(
+		// 	"Weekly timesheet reminder",
+		// 	EmailLayout.Draft,
+		// 	fullName,
+		// 	"Week",
+		// 	weekLabel,
+		// 	"Draft – not submitted",
+		// 	EmailLayout.P("Please review your entries and click <b>Submit</b> for Approval."),
+		// 	settings.AppUrl);
+
 		var html = $"""
 			<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#1f2933;line-height:1.5">
 			  <p>Dear {name},</p>
@@ -174,6 +186,28 @@ public class TimesheetStatusNotificationService(
 		var count = employees.Count;
 		var countText = count == 1 ? "1 timesheet" : $"{count} timesheets";
 		var verb = count == 1 ? "is" : "are";
+		// COLOURED EMAIL (Dec 2026) - kept for later. To use it: uncomment Common/EmailLayout.cs and
+		// replace the "var html" below with these lines.
+		// const string th = "padding:7px 10px;border-bottom:1px solid #e5e7eb";
+		// const string td = "padding:7px 10px;border-bottom:1px solid #f0f1f3";
+		// var tableRows = string.Concat(employees.Select(e =>
+		// 	$"<tr><td style=\"{td}\">{WebUtility.HtmlEncode(e.FullName)}</td><td style=\"{td};color:#6b7280\">{WebUtility.HtmlEncode(e.EmployeeCode)}</td><td align=\"right\" style=\"{td}\">{e.TotalHours.ToString("0.0", CultureInfo.InvariantCulture)}</td></tr>"));
+		// var table = $"""
+		// 	<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:13px;margin:0 0 16px">
+		// 	  <tr style="background:#f3f4f6"><th align="left" style="{th}">Employee</th><th align="left" style="{th}">Code</th><th align="right" style="{th}">Hours</th></tr>
+		// 	  {tableRows}
+		// 	</table>
+		// 	""";
+		// var html = EmailLayout.Build(
+		// 	"Approval reminder",
+		// 	EmailLayout.Approval,
+		// 	fullName,
+		// 	"Week",
+		// 	weekLabel,
+		// 	$"{countText} pending approval",
+		// 	table + EmailLayout.P("Please review and approve them in <b>Level 1 Approvals</b>."),
+		// 	settings.AppUrl);
+
 		const string cell = "border:1px solid #e5e7eb;padding:5px 10px;text-align:left";
 		var rows = string.Concat(employees.Select(e =>
 			$"<tr><td style=\"{cell}\">{WebUtility.HtmlEncode(e.FullName)}</td><td style=\"{cell}\">{WebUtility.HtmlEncode(e.EmployeeCode)}</td><td style=\"{cell}\">{e.TotalHours.ToString("0.0", CultureInfo.InvariantCulture)}</td></tr>"));
