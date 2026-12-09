@@ -76,7 +76,7 @@ public class TimesheetStatusNotificationService(
 			<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#1f2933;line-height:1.5">
 			  <p>Dear {name},</p>
 			  <p>Your timesheet for the week <b>{week}</b> is saved as <b>Draft</b> and has not been submitted yet.</p>
-			  <p>Please review your entries and click <b>Submit</b> so it can go for approval.</p>
+			  <p>Please review your entries and click <b>Submit</b> for Approval.</p>
 			  {HtmlLink()}
 			  <p>Regards,<br/>Carbynetech India Pvt Ltd</p>
 			  <p style="font-size:12px;color:#6b7280">This is an automated email. Please do not reply to this email.</p>
@@ -86,7 +86,7 @@ public class TimesheetStatusNotificationService(
 			Dear {fullName},
 
 			Your timesheet for the week {weekLabel} is saved as Draft and has not been submitted yet.
-			Please review your entries and click Submit so it can go for approval.
+			Please review your entries and click Submit for Approval.
 			{TextLink()}
 
 			Regards,
