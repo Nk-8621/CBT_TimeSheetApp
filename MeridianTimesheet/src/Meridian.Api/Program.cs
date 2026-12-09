@@ -49,6 +49,8 @@ builder.Services.AddScoped<ITimesheetReminderService, TimesheetReminderService>(
 builder.Services.AddHostedService<TimesheetReminderHostedService>();
 // NOTIFY NOT STARTED (Dec 2026): admin's "Notify" button on Team Compliance.
 builder.Services.AddScoped<INotStartedNotificationService, NotStartedNotificationService>();
+// NOTIFY DRAFT / LEVEL 1 APPROVERS (Dec 2026): the Draft and Pending L1 Notify buttons.
+builder.Services.AddScoped<ITimesheetStatusNotificationService, TimesheetStatusNotificationService>();
 // EFFECTIVE HOURS (Dec 2026): Master Data > Effective Hours (Keka file upload).
 builder.Services.AddScoped<IEffectiveHoursService, EffectiveHoursService>();
 

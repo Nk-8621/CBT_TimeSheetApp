@@ -18,3 +18,16 @@ public record NotStartedNotifyResultDto(
 	IReadOnlyList<TimesheetReminderItemDto> Items);
 
 public record NotStartedNotifyRequestDto(IReadOnlyList<string> EmployeeCodes);
+
+/// <summary>NOTIFY LEVEL 1 APPROVERS (Dec 2026): one Level 1 approver and the
+/// timesheets (Pending L1) waiting for them in a week.</summary>
+public record PendingLevel1ApproverDto(
+	string ApproverCode,
+	string ApproverName,
+	string DepartmentName,
+	bool ExcludedFromNotify,
+	IReadOnlyList<PendingLevel1EmployeeDto> Employees);
+
+public record PendingLevel1EmployeeDto(string EmployeeCode, string FullName, decimal TotalHours);
+
+public record NotifyApproversRequestDto(IReadOnlyList<string> ApproverCodes);

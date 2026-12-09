@@ -14,6 +14,7 @@ namespace Meridian.Api.Controllers;
 public class TimesheetRemindersController(
 	ITimesheetReminderService reminderService,
 	INotStartedNotificationService notStartedNotificationService,
+	ITimesheetStatusNotificationService statusNotificationService,
 	IEmailSender emailSender,
 	ICurrentUserService currentUser) : MeridianControllerBase(currentUser)
 {
@@ -40,5 +41,42 @@ public class TimesheetRemindersController(
 			return BadRequest(new { title = "No employees to notify." });
 
 		return Ok(await notStartedNotificationService.NotifyAsync(weekStart, request.EmployeeCodes, ct));
+	}
+
+	/// <summary>NOTIFY DRAFT (Dec 2026): the "Notify" button when the status filter is Draft.
+	/// POST api/timesheet-reminders/draft?weekStart=2026-11-30, body { "employeeCodes": [...] }</summary>
+	[HttpPost("draft")]
+	public async Task<IActionResult> NotifyDraft([FromQuery] DateOnly weekStart, [FromBody] Meridian.Application.DTOs.NotStartedNotifyRequestDto request, CancellationToken ct = default)
+	{
+		if (!CurrentUser.IsAdmin) return Forbid();
+		if (!emailSender.IsConfigured)
+			return BadRequest(new { title = "Email is switched off. No emails were sent." });
+		if (request.EmployeeCodes is null || request.EmployeeCodes.Count == 0)
+			return BadRequest(new { title = "No employees to notify." });
+
+		return Ok(await statusNotificationService.NotifyDraftAsync(weekStart, request.EmployeeCodes, ct));
+	}
+
+	/// <summary>NOTIFY LEVEL 1 APPROVERS (Dec 2026): who has timesheets Pending L1 in the week.
+	/// GET api/timesheet-reminders/pending-level1?weekStart=2026-11-30</summary>
+	[HttpGet("pending-level1")]
+	public async Task<IActionResult> GetPendingLevel1([FromQuery] DateOnly weekStart, CancellationToken ct = default)
+	{
+		if (!CurrentUser.IsAdmin) return Forbid();
+		return Ok(await statusNotificationService.GetPendingLevel1Async(weekStart, ct));
+	}
+
+	/// <summary>NOTIFY LEVEL 1 APPROVERS (Dec 2026): one email per ticked approver.
+	/// POST api/timesheet-reminders/level1-approvers?weekStart=2026-11-30, body { "approverCodes": [...] }</summary>
+	[HttpPost("level1-approvers")]
+	public async Task<IActionResult> NotifyLevel1Approvers([FromQuery] DateOnly weekStart, [FromBody] Meridian.Application.DTOs.NotifyApproversRequestDto request, CancellationToken ct = default)
+	{
+		if (!CurrentUser.IsAdmin) return Forbid();
+		if (!emailSender.IsConfigured)
+			return BadRequest(new { title = "Email is switched off. No emails were sent." });
+		if (request.ApproverCodes is null || request.ApproverCodes.Count == 0)
+			return BadRequest(new { title = "No approvers to notify." });
+
+		return Ok(await statusNotificationService.NotifyLevel1ApproversAsync(weekStart, request.ApproverCodes, ct));
 	}
 }
