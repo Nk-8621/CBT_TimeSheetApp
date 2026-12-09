@@ -10,11 +10,8 @@ public static class NotifyTestGroup
 {
 	public static readonly string[] EmployeeCodes =
 	[
-		"CBT1268",
-		"CBT1267",
-		"CBT1230",
-		"CBT1274",
-		"CBT1263"
+		// Empty = live for everyone (Dec 2026, HR testing Notify).
+		// Earlier test group: CBT1268, CBT1267, CBT1230, CBT1274, CBT1263
 	];
 
 	/// <summary>True when the person may get an email: the list is empty, or they are on it.</summary>

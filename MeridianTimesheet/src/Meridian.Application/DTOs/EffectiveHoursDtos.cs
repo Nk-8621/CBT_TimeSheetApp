@@ -13,8 +13,9 @@ public record EffectiveHoursRowDto(
 	IReadOnlyList<EffectiveHoursDayDto> Days);
 
 /// <summary>DayType: W, WFH, OD, L (leave), LH (half-day leave), H (holiday),
-/// O (week-off) - the day as the timesheet sees it.</summary>
-public record EffectiveHoursDayDto(DateOnly Date, decimal TimesheetHours, string DayType = "W");
+/// O (week-off) - the day as the timesheet sees it.
+/// CapacityHours: hours the timesheet needs that day (null if not known).</summary>
+public record EffectiveHoursDayDto(DateOnly Date, decimal TimesheetHours, string DayType = "W", decimal? CapacityHours = null);
 
 public record EffectiveHoursUploadInfoDto(string FileName, DateOnly FromDate, DateOnly ToDate, int RowCount, string UploadedBy, DateTime UploadedAt);
 

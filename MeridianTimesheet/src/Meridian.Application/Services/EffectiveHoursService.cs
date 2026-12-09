@@ -62,11 +62,11 @@ public class EffectiveHoursService(
 
 		// LEAVE DAYS (Dec 2026): each day's type (leave, holiday, week-off ...),
 		// the same way Team Compliance works it out, so leave shows with 0 hours.
-		var dayTypes = new Dictionary<(int EmployeeId, DateOnly Date), string>();
+		var dayTypes = new Dictionary<(int EmployeeId, DateOnly Date), DayTypeDto>();
 		foreach (var e in employees)
 			for (var w = weekFrom; w <= weekTo; w = w.AddDays(7))
 				foreach (var dt in await dayTypeResolutionService.ResolveWeekAsync(e.EmployeeId, w, ct))
-					dayTypes[(e.EmployeeId, dt.Date)] = dt.DayType;
+					dayTypes[(e.EmployeeId, dt.Date)] = dt;
 
 		var rows = employees
 			.Select(e => new EffectiveHoursRowDto(
@@ -78,7 +78,9 @@ public class EffectiveHoursService(
 				dates.Select(d => new EffectiveHoursDayDto(
 					d,
 					timesheetHours.GetValueOrDefault((e.EmployeeId, d)),
-					dayTypes.GetValueOrDefault((e.EmployeeId, d), "W"))).ToList()))
+					dayTypes.TryGetValue((e.EmployeeId, d), out var dt) ? dt.DayType : "W",
+					// Hours the timesheet needs that day (used for "week complete").
+					dayTypes.TryGetValue((e.EmployeeId, d), out var dc) ? dc.CapacityHours : null)).ToList()))
 			.OrderBy(r => r.FullName)
 			.ToList();
 
