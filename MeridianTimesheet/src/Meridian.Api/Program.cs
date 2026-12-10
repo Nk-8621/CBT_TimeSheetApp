@@ -55,6 +55,8 @@ builder.Services.AddScoped<ITimesheetStatusNotificationService, TimesheetStatusN
 builder.Services.AddScoped<IEffectiveHoursService, EffectiveHoursService>();
 // RESOURCE UTILISATION (Dec 2026): Insights > Resource Utilisation.
 builder.Services.AddScoped<IResourceUtilisationService, ResourceUtilisationService>();
+// LEAD BILLING-TYPE CHANGE (Dec 2026): Team Compliance > Projects.
+builder.Services.AddScoped<ITeamAllocationService, TeamAllocationService>();
 
 builder.Services.AddInfrastructure(builder.Configuration);
 

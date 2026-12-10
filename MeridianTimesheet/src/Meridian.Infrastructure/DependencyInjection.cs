@@ -38,6 +38,9 @@ public static class DependencyInjection
 		// EFFECTIVE HOURS (Dec 2026)
 		services.AddScoped<IEffectiveHoursRepository, EffectiveHoursRepository>();
 
+		// LEAD BILLING-TYPE CHANGE (Dec 2026)
+		services.AddScoped<IAllocationChangeRepository, AllocationChangeRepository>();
+
 		return services;
     }
 }
