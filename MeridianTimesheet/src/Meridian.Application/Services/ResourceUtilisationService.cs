@@ -6,94 +6,84 @@ using Meridian.Application.Interfaces.Services;
 namespace Meridian.Application.Services;
 
 /// <summary>
-/// RESOURCE UTILISATION (Dec 2026): one status per person per month, worked out
-/// from the timesheets only (no HR upload for now):
+/// RESOURCE UTILISATION (Dec 2026): one status per person per month, from the
+/// type the admin set when allocating the person to each project
+/// (Billable / Partial billable / Non-billable on the project allocation):
 ///   OH - the person's department is an overhead department (Common/OverheadDepartments.cs)
-///   B / PB / NB - the classification with the most hours logged that month
-///                 (a tie goes to the more billable one)
-///   no status   - no hours logged that month, or a month still to come
-/// Hours are counted on the day they were logged, so a week that spans two months
-/// is split between them. Client = the accounts of the projects logged that month.
-/// People at a client location (who don't fill timesheets) are left out, like on
-/// Team Compliance and Effective Hours.
+///   B / PB / NB - every project they are allocated to that month has that type
+///   MX - allocated to projects of different types (Mixed)
+///   NA - not allocated to any project that month (Not allocated)
+///   no status - before the person / their allocations were added, or a month still to come
+/// An allocation counts from the month it was added (the app keeps no older history),
+/// and only while its project runs (project start / end dates, when set).
+/// Timesheet hours are not used.
+/// People at a client location are left out, like on Team Compliance.
 /// </summary>
 public class ResourceUtilisationService(
 	IEmployeeRepository employeeRepository,
-	ITimeEntryRepository timeEntryRepository,
 	IMasterDataRepository masterDataRepository) : IResourceUtilisationService
 {
-	private sealed class MonthTotals
+	private static string Code(string classification) => classification switch
 	{
-		public decimal Billable, Partial, NonBillable;
-		public readonly HashSet<string> Clients = new(StringComparer.OrdinalIgnoreCase);
-		public decimal Total => Billable + Partial + NonBillable;
-	}
+		"Billable" => "B",
+		"PartialBillable" => "PB",
+		_ => "NB",
+	};
 
 	public async Task<ResourceUtilisationReportDto> GetAsync(int year, CancellationToken ct = default)
 	{
-		var yearStart = new DateOnly(year, 1, 1);
-		var yearEnd = new DateOnly(year, 12, 31);
 		var today = DateOnly.FromDateTime(DateTime.Today);
-		// Months after the current one have no status yet.
 		var lastMonth = year < today.Year ? 12 : year > today.Year ? 0 : today.Month;
 
-		var employees = (await employeeRepository.GetAllAsync(ct)).Where(e => !e.IsAtClientLocation).ToList();
+		var employees = (await employeeRepository.GetAllAsync(ct)).Where(e => !e.IsAtClientLocation && e.IsActive).ToList();
 		var departments = (await masterDataRepository.GetDepartmentsAsync(ct)).ToDictionary(d => d.DepartmentId);
 		var accountNameById = (await masterDataRepository.GetAccountsAsync(ct)).ToDictionary(a => a.AccountId, a => a.Name);
-		var accountByProject = (await masterDataRepository.GetProjectsAsync(ct)).ToDictionary(p => p.ProjectId, p => p.AccountId);
+		var projects = await masterDataRepository.GetProjectsWithAllocationsAsync(ct);
+		var allocationsByEmployee = projects
+			.SelectMany(p => p.EmployeeAllocations.Select(a => (Project: p, Allocation: a)))
+			.ToLookup(x => x.Allocation.EmployeeId);
+		var accountByProject = projects.ToDictionary(p => p.ProjectId, p => p.AccountId);
 
-		// Every week that touches the year (the first Monday can fall in December before).
-		var firstWeek = yearStart.AddDays(-(((int)yearStart.DayOfWeek + 6) % 7));
-		var entries = await timeEntryRepository.GetForEmployeesAsync(employees.Select(e => e.EmployeeId).ToList(), firstWeek, yearEnd, ct);
-
-		var totals = new Dictionary<(int EmployeeId, int Month), MonthTotals>();
-		foreach (var entry in entries)
-		{
-			var hours = entry.HoursByDay;
-			var client = accountByProject.TryGetValue(entry.ProjectId, out var accountId) && accountNameById.TryGetValue(accountId, out var name) ? name : null;
-			for (var i = 0; i < 7; i++)
-			{
-				if (hours[i] <= 0) continue;
-				var day = entry.WeekStartDate.AddDays(i);
-				if (day.Year != year) continue;
-				var key = (entry.EmployeeId, day.Month);
-				if (!totals.TryGetValue(key, out var t)) totals[key] = t = new MonthTotals();
-				switch (entry.Classification)
-				{
-					case "Billable": t.Billable += hours[i]; break;
-					case "PartialBillable": t.Partial += hours[i]; break;
-					default: t.NonBillable += hours[i]; break;
-				}
-				if (client is not null) t.Clients.Add(client);
-			}
-		}
+		string AccountOf(int projectId) =>
+			accountByProject.TryGetValue(projectId, out var accountId) && accountNameById.TryGetValue(accountId, out var name) ? name : "—";
 
 		var rows = new List<ResourceUtilisationRowDto>();
 		foreach (var employee in employees)
 		{
 			departments.TryGetValue(employee.DepartmentId, out var dept);
 			var isOverhead = OverheadDepartments.Contains(dept?.Code);
-			var hasHours = totals.Keys.Any(k => k.EmployeeId == employee.EmployeeId);
-			// A deactivated person only shows for a year they actually logged hours in.
-			if (!employee.IsActive && !hasHours) continue;
+			var addedOn = DateOnly.FromDateTime(employee.CreatedAt);
+			var allocations = allocationsByEmployee[employee.EmployeeId].ToList();
 
 			var months = new ResourceUtilisationMonthDto?[12];
 			for (var m = 1; m <= 12; m++)
 			{
 				if (m > lastMonth) continue;
-				totals.TryGetValue((employee.EmployeeId, m), out var t);
-				var clients = t?.Clients.OrderBy(c => c).ToList() ?? [];
-				if (isOverhead)
+				var monthStart = new DateOnly(year, m, 1);
+				var monthEnd = monthStart.AddMonths(1).AddDays(-1);
+				// Before the person was added to the app there is nothing to show.
+				if (addedOn > monthEnd) continue;
+
+				var active = allocations
+					.Where(x => DateOnly.FromDateTime(x.Allocation.AssignedAt) <= monthEnd
+						&& (x.Project.StartDate is not DateOnly s || s <= monthEnd)
+						&& (x.Project.EndDate is not DateOnly e || e >= monthStart))
+					.ToList();
+				var projectsThisMonth = active
+					.Select(x => new ResourceUtilisationProjectDto(x.Project.Name, AccountOf(x.Project.ProjectId), x.Allocation.Classification))
+					.OrderBy(p => p.ProjectName).ToList();
+				var clients = projectsThisMonth.Select(p => p.AccountName).Where(n => n != "—")
+					.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n).ToList();
+
+				string status;
+				if (isOverhead) status = "OH";
+				else if (active.Count == 0) status = "NA";
+				else
 				{
-					months[m - 1] = new("OH", "Timesheet", t?.Billable ?? 0, t?.Partial ?? 0, t?.NonBillable ?? 0, clients);
-					continue;
+					var types = active.Select(x => Code(x.Allocation.Classification)).Distinct().ToList();
+					status = types.Count == 1 ? types[0] : "MX";
 				}
-				if (t is null || t.Total <= 0) continue;
-				// Most hours wins; on a tie the more billable one.
-				var status = t.Billable >= t.Partial && t.Billable >= t.NonBillable ? "B"
-					: t.Partial >= t.NonBillable ? "PB"
-					: "NB";
-				months[m - 1] = new(status, "Timesheet", t.Billable, t.Partial, t.NonBillable, clients);
+				months[m - 1] = new(status, "Allocation", projectsThisMonth, clients);
 			}
 
 			var yearClients = months.Where(x => x is not null).SelectMany(x => x!.Clients)

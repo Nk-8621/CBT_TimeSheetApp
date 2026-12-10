@@ -11,11 +11,12 @@ public record ResourceUtilisationRowDto(
 	IReadOnlyList<string> Clients,
 	IReadOnlyList<ResourceUtilisationMonthDto?> Months);
 
-/// <summary>Status: B, PB, NB or OH. Hours are the month's timesheet hours by classification.</summary>
+/// <summary>Status: B, PB, NB, MX (mixed), OH (overhead) or NA (not allocated).
+/// Projects = the person's project allocations that month and the type set on each.</summary>
 public record ResourceUtilisationMonthDto(
 	string Status,
 	string Source,
-	decimal BillableHours,
-	decimal PartialHours,
-	decimal NonBillableHours,
+	IReadOnlyList<ResourceUtilisationProjectDto> Projects,
 	IReadOnlyList<string> Clients);
+
+public record ResourceUtilisationProjectDto(string ProjectName, string AccountName, string Classification);
