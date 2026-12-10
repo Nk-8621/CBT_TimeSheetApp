@@ -14,8 +14,10 @@ namespace Meridian.Application.Services;
 ///   MX - allocated to projects of different types (Mixed)
 ///   NA - not allocated to any project that month (Not allocated)
 ///   no status - before the person / their allocations were added, or a month still to come
-/// An allocation counts from the month it was added (the app keeps no older history),
-/// and only while its project runs (project start / end dates, when set).
+/// GO-LIVE (Dec 2026): statuses start from Nov 2026, when the app went live - every
+/// earlier month shows no status. From then on each person's CURRENT allocations
+/// are used for every month (the app keeps no allocation history), only while the
+/// project runs (project start / end dates, when set).
 /// Timesheet hours are not used.
 /// People at a client location are left out, like on Team Compliance.
 /// </summary>
@@ -29,6 +31,9 @@ public class ResourceUtilisationService(
 		"PartialBillable" => "PB",
 		_ => "NB",
 	};
+
+	/// <summary>First month with a status (the app's go-live month).</summary>
+	public static readonly DateOnly DataStart = new(2026, 11, 1);
 
 	public async Task<ResourceUtilisationReportDto> GetAsync(int year, CancellationToken ct = default)
 	{
@@ -61,12 +66,11 @@ public class ResourceUtilisationService(
 				if (m > lastMonth) continue;
 				var monthStart = new DateOnly(year, m, 1);
 				var monthEnd = monthStart.AddMonths(1).AddDays(-1);
-				// Before the person was added to the app there is nothing to show.
-				if (addedOn > monthEnd) continue;
+				// Before go-live, or before the person was added to the app, there is nothing to show.
+				if (monthEnd < DataStart || addedOn > monthEnd) continue;
 
 				var active = allocations
-					.Where(x => DateOnly.FromDateTime(x.Allocation.AssignedAt) <= monthEnd
-						&& (x.Project.StartDate is not DateOnly s || s <= monthEnd)
+					.Where(x => (x.Project.StartDate is not DateOnly s || s <= monthEnd)
 						&& (x.Project.EndDate is not DateOnly e || e >= monthStart))
 					.ToList();
 				var projectsThisMonth = active

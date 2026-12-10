@@ -139,6 +139,9 @@ public class EmployeeService(IEmployeeRepository employeeRepository, IMasterData
 			ManagerEmployeeId = manager.EmployeeId,
 			IsExternal = request.IsExternal,
 			LoginAccessGrantedAt = DateTime.UtcNow,
+			// CREATED DATE (Dec 2026): was never set here, so employees added from
+			// Master Data were saved with 0001-01-01. Resource Utilisation uses it.
+			CreatedAt = DateTime.UtcNow,
 		};
 
 		await employeeRepository.AddAsync(employee, ct);
