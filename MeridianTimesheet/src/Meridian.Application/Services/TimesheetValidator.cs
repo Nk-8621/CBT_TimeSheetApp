@@ -55,12 +55,10 @@ public static class TimesheetValidator
             if (dayTotals[i] > 0 && capacity[i] == 0)
                 errors.Add($"{label} is {DayLabel(dayTypes[i])} but has {dayTotals[i]:0.##} h logged.");
 
-            // Same rule the My Timesheet screen applies before enabling Submit:
-            // every working day must total exactly its capacity (8 h, or 4 h on
-            // a half-day leave) - now also enforced here so no route around the
-            // screen (e.g. Excel import) can submit an unbalanced week.
-            if (capacity[i] > 0 && dayTotals[i] != capacity[i])
-                errors.Add($"{label} has {dayTotals[i]:0.##} h logged — it must be exactly {capacity[i]:0.##} h.");
+            // SUBMIT ANY HOURS (Dec 2026): the "every working day must be exactly
+            // 8 h (4 h on a half-day leave)" rule was removed at management's
+            // request - a week can be submitted once it has any hours (the
+            // "No hours logged" check above). Leads / admins follow up on short weeks.
         }
 
         foreach (var line in lines)
