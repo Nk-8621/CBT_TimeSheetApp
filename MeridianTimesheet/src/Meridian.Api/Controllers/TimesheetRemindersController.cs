@@ -15,6 +15,7 @@ public class TimesheetRemindersController(
 	ITimesheetReminderService reminderService,
 	INotStartedNotificationService notStartedNotificationService,
 	ITimesheetStatusNotificationService statusNotificationService,
+	INotifyLogService notifyLogService,
 	IEmailSender emailSender,
 	ICurrentUserService currentUser) : MeridianControllerBase(currentUser)
 {
@@ -40,7 +41,9 @@ public class TimesheetRemindersController(
 		if (request.EmployeeCodes is null || request.EmployeeCodes.Count == 0)
 			return BadRequest(new { title = "No employees to notify." });
 
-		return Ok(await notStartedNotificationService.NotifyAsync(weekStart, request.EmployeeCodes, ct));
+		var result = await notStartedNotificationService.NotifyAsync(weekStart, request.EmployeeCodes, ct);
+		await RecordAsync("NotStarted", weekStart, result, ct);
+		return Ok(result);
 	}
 
 	/// <summary>NOTIFY DRAFT (Dec 2026): the "Notify" button when the status filter is Draft.
@@ -54,7 +57,9 @@ public class TimesheetRemindersController(
 		if (request.EmployeeCodes is null || request.EmployeeCodes.Count == 0)
 			return BadRequest(new { title = "No employees to notify." });
 
-		return Ok(await statusNotificationService.NotifyDraftAsync(weekStart, request.EmployeeCodes, ct));
+		var result = await statusNotificationService.NotifyDraftAsync(weekStart, request.EmployeeCodes, ct);
+		await RecordAsync("Draft", weekStart, result, ct);
+		return Ok(result);
 	}
 
 	/// <summary>NOTIFY LEVEL 1 APPROVERS (Dec 2026): who has timesheets Pending L1 in the week.
@@ -77,6 +82,34 @@ public class TimesheetRemindersController(
 		if (request.ApproverCodes is null || request.ApproverCodes.Count == 0)
 			return BadRequest(new { title = "No approvers to notify." });
 
-		return Ok(await statusNotificationService.NotifyLevel1ApproversAsync(weekStart, request.ApproverCodes, ct));
+		var result = await statusNotificationService.NotifyLevel1ApproversAsync(weekStart, request.ApproverCodes, ct);
+		await RecordAsync("Level1", weekStart, result, ct);
+		return Ok(result);
+	}
+
+	/// <summary>LAST NOTIFIED (Dec 2026): when this week was last notified (kind NotStarted,
+	/// Draft or Level1), to how many people, and each person's last email.
+	/// GET api/timesheet-reminders/last-notified?weekStart=2026-12-07&amp;kind=NotStarted</summary>
+	[HttpGet("last-notified")]
+	public async Task<IActionResult> GetLastNotified([FromQuery] DateOnly weekStart, [FromQuery] string kind, CancellationToken ct = default)
+	{
+		if (!CurrentUser.IsAdmin) return Forbid();
+		if (!Meridian.Application.Services.NotifyLogService.Kinds.Contains(kind)) return BadRequest(new { title = "Unknown kind." });
+		return Ok(await notifyLogService.GetAsync(kind, weekStart, ct));
+	}
+
+	/// <summary>LAST NOTIFIED (Dec 2026): log who was emailed. A logging problem never
+	/// turns a sent Notify into an error.</summary>
+	private async Task RecordAsync(string kind, DateOnly weekStart, Meridian.Application.DTOs.NotStartedNotifyResultDto result, CancellationToken ct)
+	{
+		try
+		{
+			var sent = result.Items.Where(i => i.Status == "Sent").Select(i => i.EmployeeCode).ToList();
+			await notifyLogService.RecordAsync(kind, weekStart, CurrentUser.EmployeeCode, sent, ct);
+		}
+		catch (Exception ex) when (ex is not OperationCanceledException)
+		{
+			// ignore - the emails have already gone out
+		}
 	}
 }

@@ -41,6 +41,9 @@ public static class DependencyInjection
 		// LEAD BILLING-TYPE CHANGE (Dec 2026)
 		services.AddScoped<IAllocationChangeRepository, AllocationChangeRepository>();
 
+		// LAST NOTIFIED (Dec 2026)
+		services.AddScoped<INotifyLogRepository, NotifyLogRepository>();
+
 		return services;
     }
 }

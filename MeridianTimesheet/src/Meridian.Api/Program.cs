@@ -57,6 +57,8 @@ builder.Services.AddScoped<IEffectiveHoursService, EffectiveHoursService>();
 builder.Services.AddScoped<IResourceUtilisationService, ResourceUtilisationService>();
 // LEAD BILLING-TYPE CHANGE (Dec 2026): Team Compliance > Projects.
 builder.Services.AddScoped<ITeamAllocationService, TeamAllocationService>();
+// LAST NOTIFIED (Dec 2026): last Notify time per week on Team Compliance.
+builder.Services.AddScoped<INotifyLogService, NotifyLogService>();
 
 builder.Services.AddInfrastructure(builder.Configuration);
 
