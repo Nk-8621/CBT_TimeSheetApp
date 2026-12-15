@@ -21,7 +21,7 @@ public class TimesheetStatusNotificationService(
 	IEmailSender emailSender,
 	TimesheetReminderSettings settings) : ITimesheetStatusNotificationService
 {
-	public const string DraftSubject = "Reminder: Please submit your timesheet";
+	public const string DraftSubject = "Timesheet - Reminder: Please submit your timesheet";
 
 	private static string WeekLabel(DateOnly weekStart) =>
 		$"{weekStart.ToString("dd MMM yyyy", CultureInfo.InvariantCulture)} – {weekStart.AddDays(6).ToString("dd MMM yyyy", CultureInfo.InvariantCulture)}";
@@ -150,7 +150,7 @@ public class TimesheetStatusNotificationService(
 			.ToDictionary(a => a.ApproverCode, StringComparer.OrdinalIgnoreCase);
 		var employeesByCode = (await employeeRepository.GetAllAsync(ct)).ToDictionary(e => e.EmployeeCode, StringComparer.OrdinalIgnoreCase);
 		var weekLabel = WeekLabel(weekStart);
-		var subject = $"Reminder: Timesheet approval pending (week {weekLabel})";
+		var subject = $"Timesheet - Reminder: Timesheet approval pending (week {weekLabel})";
 		var items = new List<TimesheetReminderItemDto>();
 
 		foreach (var code in requested.OrderBy(c => c))

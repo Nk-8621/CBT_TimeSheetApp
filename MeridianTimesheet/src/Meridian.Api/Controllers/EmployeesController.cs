@@ -8,7 +8,7 @@ namespace Meridian.Api.Controllers;
 [ApiController]
 [Route("api/employees")]
 [Authorize]
-public class EmployeesController(IEmployeeService employeeService, IAccessControlService accessControlService, ICurrentUserService currentUser) : ControllerBase
+public class EmployeesController(IEmployeeService employeeService, IAccessControlService accessControlService, ICurrentUserService currentUser, IWelcomeEmailService welcomeEmailService) : ControllerBase
 {
 	/// <summary>Every employee — backs the Master Data "Resources" tab (read-only;
 	/// employee data itself is real org-chart data, not editable from Meridian).</summary>
@@ -74,7 +74,10 @@ public class EmployeesController(IEmployeeService employeeService, IAccessContro
 	{
 		if (!currentUser.IsAdmin) return Forbid();
 		var employee = await employeeService.CreateEmployeeAsync(request, ct);
-		return Ok(employee);
+		// WELCOME EMAIL (Dec 2026): the employee is already saved; the result only
+		// tells the admin whether the welcome email went out.
+		var welcome = await welcomeEmailService.SendAsync(employee, ct);
+		return Ok(employee with { WelcomeEmail = welcome });
 	}
 
 	/// <summary>Edits name, email, designation, department and manager. Admin-only.</summary>

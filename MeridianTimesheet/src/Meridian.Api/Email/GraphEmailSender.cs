@@ -45,7 +45,11 @@ public class GraphEmailSender(EmailSettings settings, IHttpClientFactory httpCli
 		&& !string.IsNullOrWhiteSpace(settings.ClientId)
 		&& (!string.IsNullOrWhiteSpace(settings.CertificateThumbprint) || !string.IsNullOrWhiteSpace(settings.CertificatePath));
 
-	public async Task SendAsync(string toAddress, string toName, string subject, string htmlBody, string textBody, CancellationToken ct = default)
+	public Task SendAsync(string toAddress, string toName, string subject, string htmlBody, string textBody, CancellationToken ct = default) =>
+		SendWithCcAsync(toAddress, toName, [], subject, htmlBody, textBody, ct);
+
+	/// <summary>AUTO REMINDERS (Dec 2026): send with people in CC.</summary>
+	public async Task SendWithCcAsync(string toAddress, string toName, IReadOnlyList<EmailRecipient> cc, string subject, string htmlBody, string textBody, CancellationToken ct = default)
 	{
 		if (!IsConfigured)
 			throw new InvalidOperationException("Email sending is not configured (see the \"Email\" section of appsettings.json).");
@@ -60,6 +64,7 @@ public class GraphEmailSender(EmailSettings settings, IHttpClientFactory httpCli
 				subject,
 				body = new { contentType = "HTML", content = htmlBody },
 				toRecipients = new[] { new { emailAddress = new { address = toAddress, name = toName } } },
+				ccRecipients = cc.Select(c => new { emailAddress = new { address = c.Address, name = c.Name } }).ToArray(),
 			},
 			saveToSentItems = false,
 		};

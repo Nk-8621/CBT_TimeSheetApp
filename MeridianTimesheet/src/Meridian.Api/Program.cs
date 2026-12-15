@@ -59,6 +59,10 @@ builder.Services.AddScoped<IResourceUtilisationService, ResourceUtilisationServi
 builder.Services.AddScoped<ITeamAllocationService, TeamAllocationService>();
 // LAST NOTIFIED (Dec 2026): last Notify time per week on Team Compliance.
 builder.Services.AddScoped<INotifyLogService, NotifyLogService>();
+// WELCOME EMAIL (Dec 2026): emailed to a new employee added in Master Data.
+builder.Services.AddScoped<IWelcomeEmailService, WelcomeEmailService>();
+// AUTO REMINDERS (Dec 2026): scheduled Not Started reminders and approver lists.
+builder.Services.AddScoped<IAutoReminderService, AutoReminderService>();
 
 builder.Services.AddInfrastructure(builder.Configuration);
 

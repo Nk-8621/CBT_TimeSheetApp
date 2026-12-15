@@ -14,7 +14,8 @@ public record EmployeeDto(
 	bool IsActive,
 	int? PrimaryAccountId = null,
 	string? Email = null,
-	bool IsAtClientLocation = false // CLIENT LOCATION (Dec 2026)
+	bool IsAtClientLocation = false, // CLIENT LOCATION (Dec 2026)
+	string? WelcomeEmail = null // WELCOME EMAIL (Dec 2026): set only on the create response
 );
 
 public record RoleDto(string Code, string Name, IReadOnlyList<string> AllowedNavKeys);

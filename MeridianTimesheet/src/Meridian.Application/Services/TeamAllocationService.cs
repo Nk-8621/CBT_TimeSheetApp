@@ -153,7 +153,7 @@ public class TeamAllocationService(
 				try
 				{
 					var (html, text) = BuildEmail(r.FullName, target, caller.FullName, when, changed, reason);
-					await emailSender.SendAsync(r.Email!.Trim(), r.FullName, $"Billing type changed - {target.FullName} ({target.EmployeeCode})", html, text, ct);
+					await emailSender.SendAsync(r.Email!.Trim(), r.FullName, $"Timesheet - Billing type changed - {target.FullName} ({target.EmployeeCode})", html, text, ct);
 				}
 				catch (Exception ex) when (ex is not OperationCanceledException)
 				{

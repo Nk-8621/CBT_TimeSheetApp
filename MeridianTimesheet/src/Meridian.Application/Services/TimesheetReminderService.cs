@@ -28,7 +28,7 @@ public class TimesheetReminderService(
 	IEmailSender emailSender,
 	TimesheetReminderSettings settings) : ITimesheetReminderService
 {
-	public const string Subject = "Timesheet Application - Timesheet Status";
+	public const string Subject = "Timesheet - Timesheet Status";
 
 	public async Task<TimesheetReminderResultDto> RunAsync(DateOnly forDate, bool preview, CancellationToken ct = default)
 	{
@@ -167,6 +167,32 @@ public class TimesheetReminderSettings
 
 	/// <summary>Link shown in the email.</summary>
 	public string AppUrl { get; set; } = "";
+
+	// AUTO REMINDERS (Dec 2026) - all need Enabled = true above.
+
+	/// <summary>The old 10:00 "0 hours yesterday" email (SendTimeIst / SkipDays).
+	/// Switched off when the Not Started reminders came in.</summary>
+	public bool ZeroHoursReminderEnabled { get; set; }
+
+	/// <summary>Times (India time) the Not Started reminder goes to employees, for the current week.</summary>
+	public string[] NotStartedTimesIst { get; set; } = ["11:00", "16:00"];
+
+	/// <summary>Days the Not Started reminders and the approver lists go out.</summary>
+	public string[] NotStartedDays { get; set; } = ["Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+	/// <summary>Time (India time) each Level 1 approver gets the list of their team's
+	/// Not Started / Draft timesheets for the previous week. Once a day.</summary>
+	public string ApproverListTimeIst { get; set; } = "11:00";
+
+	/// <summary>DRAFT REMINDERS (Dec 2026): day and time (India time) employees whose
+	/// PREVIOUS week is still Draft get the Draft reminder.</summary>
+	public string DraftLastWeekDay { get; set; } = "Monday";
+	public string DraftLastWeekTimeIst { get; set; } = "10:00";
+
+	/// <summary>DRAFT REMINDERS (Dec 2026): day and time (India time) employees whose
+	/// CURRENT week is still Draft get the Draft reminder.</summary>
+	public string DraftThisWeekDay { get; set; } = "Friday";
+	public string DraftThisWeekTimeIst { get; set; } = "15:00";
 
 	// Employee lists are kept in code, not here (no employee codes in appsettings.json):
 	//   test group  -> Meridian.Application/Common/NotifyTestGroup.cs

@@ -9,4 +9,10 @@ public interface IEmailSender
 	bool IsConfigured { get; }
 
 	Task SendAsync(string toAddress, string toName, string subject, string htmlBody, string textBody, CancellationToken ct = default);
+
+	/// <summary>AUTO REMINDERS (Dec 2026): the same, with people in CC.</summary>
+	Task SendWithCcAsync(string toAddress, string toName, IReadOnlyList<EmailRecipient> cc, string subject, string htmlBody, string textBody, CancellationToken ct = default);
 }
+
+/// <summary>AUTO REMINDERS (Dec 2026): an email address and display name.</summary>
+public record EmailRecipient(string Address, string Name);
