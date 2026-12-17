@@ -11,6 +11,10 @@ namespace Meridian.Api.Background;
 ///     list of their team's previous-week Not Started / Draft timesheets.
 ///   * DraftLastWeekDay/Time (Monday 10:00): Draft reminder for the previous week;
 ///     DraftThisWeekDay/Time (Friday 15:00): Draft reminder for the current week.
+///   * Level1PendingDays (Mon-Sat) at Level1PendingTimeIst (10:00): each Level 1
+///     approver is reminded of last week's timesheets waiting for their approval.
+///   * Level1ThisWeekSlots (Friday 16:00, Saturday 10:00): the same for the
+///     current week's timesheets waiting for their approval.
 ///   * The old daily "0 hours yesterday" email below only runs when
 ///     TimesheetReminder:ZeroHoursReminderEnabled is true (off by default).
 /// If the site was down at a slot time, that slot goes out when it is back up the
@@ -101,6 +105,8 @@ public class TimesheetReminderHostedService(
 	private async Task RunAutoRemindersAsync(DateTime now, DateOnly today, CancellationToken ct)
 	{
 		await RunDraftRemindersAsync(now, today, ct);
+		await RunLevel1PendingAsync(now, today, ct);
+		await RunLevel1ThisWeekAsync(now, today, ct);
 		if (!settings.NotStartedDays.Any(d => string.Equals(d, now.DayOfWeek.ToString(), StringComparison.OrdinalIgnoreCase))) return;
 
 		var time = TimeOnly.FromDateTime(now);
@@ -175,6 +181,53 @@ public class TimesheetReminderHostedService(
 			var sent = await scope.ServiceProvider.GetRequiredService<IAutoReminderService>()
 				.RemindDraftAsync(weekStart, today.ToDateTime(slot.Value) - offset, ct);
 			logger.LogInformation("Draft reminder ({Label}) {Date}: {Result}.", label, today, sent is null ? "already sent" : $"{sent} emailed");
+			_doneSlots.Add(key);
+		}
+	}
+
+	/// <summary>LEVEL 1 PENDING (Dec 2026): once a day at Level1PendingTimeIst.</summary>
+	private async Task RunLevel1PendingAsync(DateTime now, DateOnly today, CancellationToken ct)
+	{
+		if (!settings.Level1PendingDays.Any(d => string.Equals(d, now.DayOfWeek.ToString(), StringComparison.OrdinalIgnoreCase))) return;
+		if (!TimeOnly.TryParse(settings.Level1PendingTimeIst, out var at) || TimeOnly.FromDateTime(now) < at) return;
+		var key = today.ToString("yyyy-MM-dd") + " level1";
+		if (_doneSlots.Contains(key)) return;
+
+		using var scope = scopeFactory.CreateScope();
+		if (!scope.ServiceProvider.GetRequiredService<IEmailSender>().IsConfigured)
+		{
+			logger.LogWarning("Level 1 pending reminder: email is not configured (Email section) - nothing sent.");
+			_doneSlots.Add(key);
+			return;
+		}
+		var sent = await scope.ServiceProvider.GetRequiredService<IAutoReminderService>()
+			.RemindLevel1PendingAsync(today, today.ToDateTime(at) - (now - DateTime.UtcNow), ct);
+		logger.LogInformation("Level 1 pending reminder {Date}: {Result}.", today, sent is null ? "already sent" : $"{sent} approvers emailed");
+		_doneSlots.Add(key);
+	}
+
+	/// <summary>LEVEL 1 PENDING, CURRENT WEEK (Dec 2026): once per "Day HH:mm" slot.</summary>
+	private async Task RunLevel1ThisWeekAsync(DateTime now, DateOnly today, CancellationToken ct)
+	{
+		var time = TimeOnly.FromDateTime(now);
+		foreach (var slot in settings.Level1ThisWeekSlots)
+		{
+			var parts = slot.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+			if (parts.Length != 2 || !string.Equals(parts[0], now.DayOfWeek.ToString(), StringComparison.OrdinalIgnoreCase)) continue;
+			if (!TimeOnly.TryParse(parts[1], out var at) || time < at) continue;
+			var key = today.ToString("yyyy-MM-dd") + " level1 this week " + at.ToString("HH:mm");
+			if (_doneSlots.Contains(key)) continue;
+
+			using var scope = scopeFactory.CreateScope();
+			if (!scope.ServiceProvider.GetRequiredService<IEmailSender>().IsConfigured)
+			{
+				logger.LogWarning("Level 1 pending reminder (this week): email is not configured (Email section) - nothing sent.");
+				_doneSlots.Add(key);
+				continue;
+			}
+			var sent = await scope.ServiceProvider.GetRequiredService<IAutoReminderService>()
+				.RemindLevel1PendingAsync(today, today.ToDateTime(at) - (now - DateTime.UtcNow), ct, currentWeek: true);
+			logger.LogInformation("Level 1 pending reminder (this week) {Slot}: {Result}.", key, sent is null ? "already sent" : $"{sent} approvers emailed");
 			_doneSlots.Add(key);
 		}
 	}

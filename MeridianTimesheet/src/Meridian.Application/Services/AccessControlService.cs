@@ -15,6 +15,14 @@ public class AccessControlService(IEmployeeRepository employeeRepository) : IAcc
 	/// regardless of designation — see IsTopOfHierarchy below.</summary>
 	private static readonly string[] SeniorLeadershipDesignations = ["Vice President", "Chief"];
 
+	/// <summary>Whether this person fills a timesheet: not at the top of the hierarchy,
+	/// not senior leadership (Vice President / Chief) and not at a client location.
+	/// Static so reports can apply the same rule to many people without extra queries.</summary>
+	public static bool RequiresTimesheet(Employee employee) =>
+		employee.ManagerEmployeeId is not null
+		&& !SeniorLeadershipDesignations.Any(d => employee.Designation.Contains(d, StringComparison.OrdinalIgnoreCase))
+		&& !employee.IsAtClientLocation;
+
 	public async Task<AccessProfileDto> GetAccessProfileAsync(string employeeCode, CancellationToken ct = default)
 	{
 		var employee = await employeeRepository.GetByCodeAsync(employeeCode, ct)
@@ -24,10 +32,8 @@ public class AccessControlService(IEmployeeRepository employeeRepository) : IAcc
 		var directReports = await employeeRepository.GetDirectReportsAsync(employee.EmployeeId, ct);
 		var isTopOfHierarchy = employee.ManagerEmployeeId is null;
 
-		var isSeniorLeadership = isTopOfHierarchy
-			|| SeniorLeadershipDesignations.Any(d => employee.Designation.Contains(d, StringComparison.OrdinalIgnoreCase));
 		// CLIENT LOCATION (Dec 2026): people at a client location don't fill timesheets here.
-		var requiresTimesheet = !isSeniorLeadership && !employee.IsAtClientLocation;
+		var requiresTimesheet = RequiresTimesheet(employee);
 
 		// If I'm at the top of the hierarchy, my direct reports' submissions
 		// skip Level 1 entirely and come straight to me as a Level 2 action

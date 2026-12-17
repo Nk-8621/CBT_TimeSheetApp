@@ -194,6 +194,17 @@ public class TimesheetReminderSettings
 	public string DraftThisWeekDay { get; set; } = "Friday";
 	public string DraftThisWeekTimeIst { get; set; } = "15:00";
 
+	/// <summary>LEVEL 1 PENDING (Dec 2026): days and time (India time) each Level 1
+	/// approver is reminded of the PREVIOUS week's timesheets waiting for their
+	/// approval (CC: Common/ApproverReminderCc.cs).</summary>
+	public string[] Level1PendingDays { get; set; } = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+	public string Level1PendingTimeIst { get; set; } = "10:00";
+
+	/// <summary>LEVEL 1 PENDING, CURRENT WEEK (Dec 2026): "Day HH:mm" (India time)
+	/// slots when Level 1 approvers are reminded of THIS week's timesheets waiting
+	/// for their approval. One email per slot.</summary>
+	public string[] Level1ThisWeekSlots { get; set; } = ["Friday 16:00", "Saturday 10:00"];
+
 	// Employee lists are kept in code, not here (no employee codes in appsettings.json):
 	//   test group  -> Meridian.Application/Common/NotifyTestGroup.cs
 	//   never email -> Meridian.Application/Common/NotifyExclusions.cs

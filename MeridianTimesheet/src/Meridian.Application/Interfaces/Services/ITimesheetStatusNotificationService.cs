@@ -12,6 +12,7 @@ public interface ITimesheetStatusNotificationService
 	/// <summary>Level 1 approvers with timesheets Pending L1 for the week.</summary>
 	Task<IReadOnlyList<PendingLevel1ApproverDto>> GetPendingLevel1Async(DateOnly weekStart, CancellationToken ct = default);
 
-	/// <summary>One email per listed Level 1 approver, listing what waits for them that week.</summary>
-	Task<NotStartedNotifyResultDto> NotifyLevel1ApproversAsync(DateOnly weekStart, IReadOnlyList<string> approverCodes, CancellationToken ct = default);
+	/// <summary>One email per listed Level 1 approver, listing what waits for them that week.
+	/// ccEmployeeCodes (AUTO REMINDERS, Dec 2026): people copied on each email (not the approver themself).</summary>
+	Task<NotStartedNotifyResultDto> NotifyLevel1ApproversAsync(DateOnly weekStart, IReadOnlyList<string> approverCodes, CancellationToken ct = default, IReadOnlyList<string>? ccEmployeeCodes = null);
 }

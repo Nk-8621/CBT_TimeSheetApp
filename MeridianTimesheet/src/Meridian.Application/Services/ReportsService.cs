@@ -132,6 +132,35 @@ public class ReportsService(
 			.ToList();
 	}
 
+	public async Task<IReadOnlyList<ReportTaskLineDto>> GetNotStartedLinesAsync(
+		IReadOnlyList<int> employeeIds, DateOnly weekFrom, DateOnly weekTo, int? departmentId, CancellationToken ct = default)
+	{
+		var deptById = (await masterDataRepository.GetDepartmentsAsync(ct)).ToDictionary(d => d.DepartmentId);
+		var employeeById = (await employeeRepository.GetAllAsync(ct)).ToDictionary(e => e.EmployeeId);
+		var loggedOrRecorded = (await timeEntryRepository.GetForEmployeesAsync(employeeIds, weekFrom, weekTo, ct))
+			.Select(e => (e.EmployeeId, e.WeekStartDate))
+			.Concat((await weekRecordRepository.GetForEmployeesAsync(employeeIds, weekFrom, weekTo, ct)).Select(w => (w.EmployeeId, w.WeekStartDate)))
+			.ToHashSet();
+
+		var lines = new List<ReportTaskLineDto>();
+		foreach (var id in employeeIds.Distinct())
+		{
+			if (!employeeById.TryGetValue(id, out var e) || !e.IsActive || e.IsAtClientLocation) continue;
+			if (departmentId is int d && e.DepartmentId != d) continue;
+			if (!AccessControlService.RequiresTimesheet(e)) continue; // same rule as the My Timesheet menu
+			var deptName = deptById.TryGetValue(e.DepartmentId, out var dept) ? dept.Name : "—";
+
+			for (var week = weekFrom; week <= weekTo; week = week.AddDays(7))
+			{
+				if (DateOnly.FromDateTime(e.CreatedAt) > week.AddDays(6)) continue; // not in the app yet that week
+				if (loggedOrRecorded.Contains((id, week))) continue;
+				lines.Add(new ReportTaskLineDto(week, e.EmployeeCode, e.FullName, e.Designation, deptName,
+					"—", "—", "—", "—", "—", "—", "—", new decimal[7], 0m, "Not Started"));
+			}
+		}
+		return lines.OrderBy(l => l.WeekStartDate).ThenBy(l => l.EmployeeName).ToList();
+	}
+
 	private record Contribution(int DeptId, int AccountId, int ProjectId, int ModuleId, int TaskId, int EmployeeId, string Classification, decimal Hours);
 
 	public async Task<IReadOnlyList<ProjectHoursReportRowDto>> GetProjectHoursAsync(
@@ -304,12 +333,28 @@ public class ReportsService(
 		var totalPartialBillable = contributions.Where(c => c.Classification == "PartialBillable").Sum(c => c.Hours);
 		var totalNonBillable = contributions.Where(c => c.Classification == "NonBillable").Sum(c => c.Hours);
 
+		// RESOURCES CARD (Dec 2026): who was expected to log in this period - active,
+		// fills a timesheet, in the department filter and already in the app by the
+		// period's end - plus anyone who logged anyway, so the count never exceeds the total.
+		var reportingIds = contributions.Select(c => c.EmployeeId).ToHashSet();
+		var periodEnd = toDate ?? weekTo.AddDays(6);
+		var expectedIds = new HashSet<int>(reportingIds);
+		foreach (var id in employeeIds)
+		{
+			if (!employeeById.TryGetValue(id, out var e) || !e.IsActive) continue;
+			if (departmentId is int filterDept && e.DepartmentId != filterDept) continue;
+			if (DateOnly.FromDateTime(e.CreatedAt) > periodEnd) continue;
+			if (!AccessControlService.RequiresTimesheet(e)) continue;
+			expectedIds.Add(id);
+		}
+
 		return new ReportsSummaryDto(
 			totalHours, totalBillable, totalPartialBillable, totalNonBillable,
-			contributions.Select(c => c.EmployeeId).Distinct().Count(),
+			reportingIds.Count,
 			contributions.Select(c => c.ProjectId).Distinct().Count(),
 			contributions.Count,
-			deptWise, accWise, projWise, resWise, taskWise
+			deptWise, accWise, projWise, resWise, taskWise,
+			expectedIds.Count
 		);
 	}
-}
+}

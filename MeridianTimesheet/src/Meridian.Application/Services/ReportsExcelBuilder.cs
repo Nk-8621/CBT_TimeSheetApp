@@ -15,6 +15,8 @@ public static class ReportsExcelBuilder
 	private static readonly XLColor GroupFill = XLColor.FromHtml("#E7EEF6");
 	private static readonly XLColor TotalFill = XLColor.FromHtml("#D5DCE4");
 	private static readonly XLColor LabelGrey = XLColor.FromHtml("#4A5563");
+	private static readonly XLColor NotStartedFill = XLColor.FromHtml("#FDECEC"); // REPORT NOT STARTED (Dec 2026)
+	private static readonly XLColor NotStartedInk = XLColor.FromHtml("#B42318");
 
 	private const string HoursFormat = "0.0";
 	private const string PercentFormat = "0%";
@@ -206,7 +208,14 @@ public static class ReportsExcelBuilder
 			}
 			SetHours(sheet.Cell(row, 20), line.TotalHours);
 			sheet.Cell(row, 21).Value = line.WeekStatus;
-			StyleRow(sheet, row, headers.Length, bold: false, fill: null);
+			// REPORT NOT STARTED (Dec 2026): nothing logged that week - light red row.
+			var notStarted = line.WeekStatus == "Not Started";
+			StyleRow(sheet, row, headers.Length, bold: false, fill: notStarted ? NotStartedFill : null);
+			if (notStarted)
+			{
+				sheet.Cell(row, 21).Style.Font.FontColor = NotStartedInk;
+				sheet.Cell(row, 21).Style.Font.Bold = true;
+			}
 		}
 		var lastDataRow = row;
 

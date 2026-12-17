@@ -85,5 +85,8 @@ public record ReportsSummaryDto(
 	IReadOnlyList<ReportRollupRowDto> AccountWise,
 	IReadOnlyList<ReportRollupRowDto> ProjectWise,
 	IReadOnlyList<ReportRollupRowDto> ResourceWise,
-	IReadOnlyList<ReportRollupRowDto> TaskWise
-);
+	IReadOnlyList<ReportRollupRowDto> TaskWise,
+	// RESOURCES CARD (Dec 2026): everyone expected to log in this period (same people
+	// and department filter as the report) - the card shows ResourcesReporting / TotalResources.
+	int TotalResources = 0
+);

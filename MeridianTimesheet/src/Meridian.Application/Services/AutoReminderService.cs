@@ -20,6 +20,11 @@ namespace Meridian.Application.Services;
 ///   * DRAFT: employees whose week is still Draft get the Draft Notify email -
 ///     Monday 10:00 for the previous week, Friday 15:00 for the current week.
 ///     Logged as kind "Draft".
+///   * LEVEL 1 PENDING: each Level 1 approver gets the Level 1 Notify email for
+///     the previous week's Pending L1 timesheets, CC Common/ApproverReminderCc.cs
+///     (Mon-Sat 10:00 by default). Logged as kind "Level1".
+///   * LEVEL 1 PENDING, CURRENT WEEK: the same for the current week's Pending L1
+///     timesheets, Friday 16:00 and Saturday 10:00 by default.
 /// Same rules as Notify: never-notify list, test group, client-location staff
 /// left out. Automatic sends are logged with no sender, which is how a slot that
 /// was already sent (e.g. before a restart) is recognised.
@@ -82,6 +87,24 @@ public class AutoReminderService(
 		var result = await statusNotificationService.NotifyDraftAsync(weekStart, codes, ct);
 		var sent = result.Items.Where(i => i.Status == "Sent").Select(i => i.EmployeeCode).ToList();
 		await notifyLogService.RecordAsync("Draft", weekStart, sentByCode: null, sent, ct);
+		return sent.Count;
+	}
+
+	public async Task<int?> RemindLevel1PendingAsync(DateOnly today, DateTime slotStartUtc, CancellationToken ct = default, bool currentWeek = false)
+	{
+		var weekStart = currentWeek ? MondayOf(today) : MondayOf(today).AddDays(-7); // this week, or the previous week
+		if (await AlreadySentAsync("Level1", weekStart, slotStartUtc, ct)) return null;
+
+		var approvers = (await statusNotificationService.GetPendingLevel1Async(weekStart, ct))
+			.Where(a => !a.ExcludedFromNotify && a.Employees.Count > 0)
+			.Select(a => a.ApproverCode)
+			.ToList();
+		if (approvers.Count == 0) return 0;
+
+		// Same email and the same checks as the Level 1 Notify button, with CC.
+		var result = await statusNotificationService.NotifyLevel1ApproversAsync(weekStart, approvers, ct, ApproverReminderCc.EmployeeCodes);
+		var sent = result.Items.Where(i => i.Status == "Sent").Select(i => i.EmployeeCode).ToList();
+		await notifyLogService.RecordAsync("Level1", weekStart, sentByCode: null, sent, ct);
 		return sent.Count;
 	}
 

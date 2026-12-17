@@ -43,4 +43,16 @@ public interface IReportsService
 		CancellationToken ct = default,
 		DateOnly? fromDate = null,
 		DateOnly? toDate = null);
-}
+
+	/// <summary>REPORT NOT STARTED (Dec 2026): one line per person per week in the
+	/// range with nothing logged and no timesheet (Not Started), for the Task details
+	/// sheet of the download. Same people and department filter as the report; left
+	/// out: client-location staff, people who don't fill a timesheet, people not yet
+	/// in the app that week, and deactivated people.</summary>
+	Task<IReadOnlyList<ReportTaskLineDto>> GetNotStartedLinesAsync(
+		IReadOnlyList<int> employeeIds,
+		DateOnly weekFrom,
+		DateOnly weekTo,
+		int? departmentId,
+		CancellationToken ct = default);
+}

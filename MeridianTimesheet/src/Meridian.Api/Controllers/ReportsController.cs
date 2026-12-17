@@ -92,9 +92,14 @@ public class ReportsController(IReportsService reportsService, IEmployeeService 
 
 		// REPORT TASK DETAILS (Dec 2026): the task lines behind the same report.
 		var taskLines = await reportsService.GetTaskDetailsAsync(employeeIds, weekFrom, weekTo, departmentId, approvalStatus, ct, from, to);
+		// REPORT NOT STARTED (Dec 2026): people with nothing logged for a week are
+		// added at the end of Task details (0 hours, "Not Started"), whatever the
+		// status filter - so the file shows who is missing too.
+		var notStarted = await reportsService.GetNotStartedLinesAsync(employeeIds, weekFrom, weekTo, departmentId, ct);
+		taskLines = [.. taskLines, .. notStarted];
 
 		var bytes = ReportsExcelBuilder.Build(summary, period, departmentName, statusLabel, generatedBy, DateTime.Now, taskLines);
 		var fileName = $"Hours-Report-{fromDate:yyyy-MM-dd}-to-{toDate:yyyy-MM-dd}.xlsx";
 		return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
 	}
-}
+}

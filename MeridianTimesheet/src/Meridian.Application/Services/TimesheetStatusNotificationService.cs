@@ -142,7 +142,7 @@ public class TimesheetStatusNotificationService(
 			.ToList();
 	}
 
-	public async Task<NotStartedNotifyResultDto> NotifyLevel1ApproversAsync(DateOnly weekStart, IReadOnlyList<string> approverCodes, CancellationToken ct = default)
+	public async Task<NotStartedNotifyResultDto> NotifyLevel1ApproversAsync(DateOnly weekStart, IReadOnlyList<string> approverCodes, CancellationToken ct = default, IReadOnlyList<string>? ccEmployeeCodes = null)
 	{
 		var requested = approverCodes.Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim())
 			.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -167,7 +167,16 @@ public class TimesheetStatusNotificationService(
 			try
 			{
 				var (html, text) = BuildApproverBody(approver.FullName, weekLabel, pending.Employees);
-				await emailSender.SendAsync(email, approver.FullName, subject, html, text, ct);
+				// AUTO REMINDERS (Dec 2026): optional CC (never the approver themself).
+				var cc = (ccEmployeeCodes ?? [])
+					.Select(c => employeesByCode.GetValueOrDefault(c))
+					.Where(e => e is { IsActive: true } && !string.IsNullOrWhiteSpace(e.Email) && e.EmployeeId != approver.EmployeeId)
+					.Select(e => new EmailRecipient(e!.Email!.Trim(), e.FullName))
+					.ToList();
+				if (cc.Count > 0)
+					await emailSender.SendWithCcAsync(email, approver.FullName, cc, subject, html, text, ct);
+				else
+					await emailSender.SendAsync(email, approver.FullName, subject, html, text, ct);
 				items.Add(new(code, approver.FullName, email, "Sent"));
 			}
 			catch (Exception ex) when (ex is not OperationCanceledException)
