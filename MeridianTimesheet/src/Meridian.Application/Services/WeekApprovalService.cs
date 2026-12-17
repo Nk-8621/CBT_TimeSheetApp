@@ -130,7 +130,7 @@ public class WeekApprovalService(
 		return ToDto(employeeCode, week);
 	}
 
-	public async Task<WeekRecordDto> ApproveLevel2Async(string employeeCode, DateOnly weekStartDate, string approverEmployeeCode, string? comment = null, CancellationToken ct = default)
+	public async Task<WeekRecordDto> ApproveLevel2Async(string employeeCode, DateOnly weekStartDate, string approverEmployeeCode, string? comment = null, bool actingAsAdmin = false, CancellationToken ct = default)
 	{
 		comment = NormalizeApprovalComment(comment);
 		var employee = await RequireEmployeeAsync(employeeCode, ct);
@@ -138,19 +138,25 @@ public class WeekApprovalService(
 		if (week.Status is not WeekStatus.PendingL2)
 			throw new BusinessRuleException("This week isn't awaiting Level 2 approval.");
 
-		await EnsureIsLevel2ApproverAsync(employeeCode, approverEmployeeCode, ct);
+		// An admin may approve on the Level 2 approver's behalf - but never their own week.
+		if (actingAsAdmin && employeeCode == approverEmployeeCode)
+			throw new BusinessRuleException("You can't approve your own timesheet.");
+		if (!actingAsAdmin)
+			await EnsureIsLevel2ApproverAsync(employeeCode, approverEmployeeCode, ct);
 		var approver = await RequireEmployeeAsync(approverEmployeeCode, ct);
+		var level2Name = await ShownLevel2NameAsync(employeeCode, approver, ct);
 
 		week.Status = WeekStatus.Approved;
 		week.UpdatedAt = DateTime.UtcNow;
-		AddEvent(week, $"Level 2 approved — {approver.FullName}", comment, ApprovalEventStatus.Ok, approver.EmployeeId);
+		// Trail shows the Level 2 approver; ActedByEmployeeId keeps who actually clicked.
+		AddEvent(week, $"Level 2 approved — {level2Name}", comment, ApprovalEventStatus.Ok, approver.EmployeeId);
 		AddEvent(week, "Week locked", null, ApprovalEventStatus.Ok, null);
 
 		await weekRecordRepository.SaveChangesAsync(ct);
 		return ToDto(employeeCode, week);
 	}
 
-	public async Task<WeekRecordDto> RejectAsync(string employeeCode, DateOnly weekStartDate, string approverEmployeeCode, string reason, CancellationToken ct = default)
+	public async Task<WeekRecordDto> RejectAsync(string employeeCode, DateOnly weekStartDate, string approverEmployeeCode, string reason, bool actingAsAdmin = false, CancellationToken ct = default)
 	{
 		var employee = await RequireEmployeeAsync(employeeCode, ct);
 		var week = await weekRecordRepository.GetOrCreateAsync(employee.EmployeeId, weekStartDate, ct);
@@ -165,22 +171,34 @@ public class WeekApprovalService(
 
 		if (week.Status is WeekStatus.PendingL1)
 			await EnsureIsManagerAsync(employeeCode, approverEmployeeCode, ct);
-		else
+		else if (actingAsAdmin && employeeCode == approverEmployeeCode)
+			throw new BusinessRuleException("You can't return your own timesheet.");
+		else if (!actingAsAdmin)
 			await EnsureIsLevel2ApproverAsync(employeeCode, approverEmployeeCode, ct);
 
 		var approver = await RequireEmployeeAsync(approverEmployeeCode, ct);
 
+		// At Level 2 the employee (and the Level 1 "Returned by Level 2" tab) sees the
+		// Level 2 approver's name, even when an admin returned it on their behalf.
+		var shownBy = approver;
+		if (week.Status is WeekStatus.PendingL2 && actingAsAdmin)
+		{
+			var level2 = (await DetermineApprovalRoutingAsync(employeeCode, ct)).Level2Approver;
+			if (level2 is not null && level2.EmployeeCode != approver.EmployeeCode)
+				shownBy = await employeeRepository.GetByCodeAsync(level2.EmployeeCode, ct) ?? approver;
+		}
+
 		week.Status = WeekStatus.Rejected;
-		week.RejectedByEmployeeId = approver.EmployeeId;
+		week.RejectedByEmployeeId = shownBy.EmployeeId;
 		week.RejectionReason = reason;
 		week.UpdatedAt = DateTime.UtcNow;
-		AddEvent(week, $"Returned by {approver.FullName}", reason, ApprovalEventStatus.Rejected, approver.EmployeeId);
+		AddEvent(week, $"Returned by {shownBy.FullName}", reason, ApprovalEventStatus.Rejected, approver.EmployeeId);
 
 		await weekRecordRepository.SaveChangesAsync(ct);
 		return ToDto(employeeCode, week);
 	}
 
-	public async Task<IReadOnlyList<WeekRecordDto>> GetPendingForApproverAsync(string approverEmployeeCode, bool level2, CancellationToken ct = default)
+	public async Task<IReadOnlyList<WeekRecordDto>> GetPendingForApproverAsync(string approverEmployeeCode, bool level2, bool actingAsAdmin = false, CancellationToken ct = default)
 	{
 		var status = level2 ? WeekStatus.PendingL2 : WeekStatus.PendingL1;
 		var weeks = await weekRecordRepository.GetByStatusAsync(status, ct);
@@ -195,13 +213,14 @@ public class WeekApprovalService(
 				? (await DetermineApprovalRoutingAsync(employee.EmployeeCode, ct)).Level2Approver
 				: await employeeService.GetManagerAsync(employee.EmployeeCode, ct);
 
-			if (relevantApprover?.EmployeeCode == approverEmployeeCode)
+			// Admins see every Level 2 week (they approve on the Level 2 approver's behalf).
+			if ((level2 && actingAsAdmin && employee.EmployeeCode != approverEmployeeCode) || relevantApprover?.EmployeeCode == approverEmployeeCode)
 				result.Add(ToDto(employee.EmployeeCode, week));
 		}
 		return result;
 	}
 
-	public async Task<IReadOnlyList<ApprovalQueueItemDto>> GetApprovalQueueAsync(string approverEmployeeCode, bool level2, CancellationToken ct = default)
+	public async Task<IReadOnlyList<ApprovalQueueItemDto>> GetApprovalQueueAsync(string approverEmployeeCode, bool level2, bool actingAsAdmin = false, CancellationToken ct = default)
 	{
 		var status = level2 ? WeekStatus.PendingL2 : WeekStatus.PendingL1;
 		var weeks = await weekRecordRepository.GetByStatusAsync(status, ct);
@@ -223,9 +242,10 @@ public class WeekApprovalService(
 			var relevantApprover = level2
 				? (await DetermineApprovalRoutingAsync(employee.EmployeeCode, ct)).Level2Approver
 				: await employeeService.GetManagerAsync(employee.EmployeeCode, ct);
-			if (relevantApprover?.EmployeeCode != approverEmployeeCode) continue;
+			var adminLevel2View = level2 && actingAsAdmin && employee.EmployeeCode != approverEmployeeCode;
+			if (!adminLevel2View && relevantApprover?.EmployeeCode != approverEmployeeCode) continue;
 
-			var entries = await timeEntryRepository.GetForWeekAsync(employee.EmployeeId, week.WeekStartDate, ct);
+			var entries = SortByFirstDay(await timeEntryRepository.GetForWeekAsync(employee.EmployeeId, week.WeekStartDate, ct));
 			var dayTypeDtos = await dayTypeResolutionService.ResolveWeekAsync(employee.EmployeeId, week.WeekStartDate, ct);
 			var dayTypes = dayTypeDtos.Select(d => Enum.Parse<DayType>(d.DayType)).ToList();
 
@@ -269,7 +289,8 @@ public class WeekApprovalService(
 				deptById.TryGetValue(employee.DepartmentId, out var employeeDept) ? employeeDept.Name : "—",
 				week.WeekStartDate, week.SubmittedAt, week.Status.ToString(),
 				total, billable, nonBillable, partialBillable, projectCount, entries.Count,
-				flags, lines, dayTypeDtos
+				flags, lines, dayTypeDtos,
+				Level2ApproverName: adminLevel2View ? (relevantApprover?.FullName ?? "No Level 2 approver on file") : null
 			));
 		}
 
@@ -338,6 +359,11 @@ public class WeekApprovalService(
 		return new ApprovalRouting(SkipLevel1: false, Level1Approver: manager, Level2Approver: skipManager);
 	}
 
+	/// <summary>The name the trail shows for a Level 2 action: the employee's Level 2
+	/// approver, or the person who acted if there's no Level 2 approver on file.</summary>
+	private async Task<string> ShownLevel2NameAsync(string employeeCode, Employee actedBy, CancellationToken ct) =>
+		(await DetermineApprovalRoutingAsync(employeeCode, ct)).Level2Approver?.FullName ?? actedBy.FullName;
+
 	private async Task<Employee> RequireEmployeeAsync(string employeeCode, CancellationToken ct) =>
 		await employeeRepository.GetByCodeAsync(employeeCode, ct)
 			?? throw new EntityNotFoundException(nameof(Employee), employeeCode);
@@ -370,6 +396,17 @@ public class WeekApprovalService(
 			throw new BusinessRuleException("Approval comments are limited to 200 characters.");
 		return trimmed;
 	}
+
+	/// <summary>Approval / Team Compliance lines in weekday order: by the first
+	/// day that has hours (Mon first), then project, then task. Lines with no
+	/// hours at all go last. Only the order changes - hours are untouched.</summary>
+	private static List<TimeEntry> SortByFirstDay(IEnumerable<TimeEntry> entries) =>
+		entries
+			.OrderBy(e => { var i = Array.FindIndex(e.HoursByDay, h => h > 0); return i < 0 ? int.MaxValue : i; })
+			.ThenBy(e => e.Project?.Name)
+			.ThenBy(e => e.Task?.Name)
+			.ThenBy(e => e.TimeEntryId)
+			.ToList();
 
 	private static void AddEvent(WeekRecord week, string text, string? meta, ApprovalEventStatus? status, int? actedByEmployeeId) =>
 		week.ApprovalEvents.Add(new ApprovalEvent
@@ -405,7 +442,7 @@ public class WeekApprovalService(
 		if (employee is null) return null;
 
 		var week = await weekRecordRepository.GetOrCreateAsync(employee.EmployeeId, weekStartDate, ct);
-		var entries = await timeEntryRepository.GetForWeekAsync(employee.EmployeeId, weekStartDate, ct);
+		var entries = SortByFirstDay(await timeEntryRepository.GetForWeekAsync(employee.EmployeeId, weekStartDate, ct));
 		var dayTypeDtos = await dayTypeResolutionService.ResolveWeekAsync(employee.EmployeeId, weekStartDate, ct);
 		var dayTypes = dayTypeDtos.Select(d => Enum.Parse<DayType>(d.DayType)).ToList();
 

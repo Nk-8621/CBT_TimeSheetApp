@@ -333,18 +333,22 @@ public class ReportsService(
 		var totalPartialBillable = contributions.Where(c => c.Classification == "PartialBillable").Sum(c => c.Hours);
 		var totalNonBillable = contributions.Where(c => c.Classification == "NonBillable").Sum(c => c.Hours);
 
-		// RESOURCES CARD (Dec 2026): who was expected to log in this period - active,
-		// fills a timesheet, in the department filter and already in the app by the
-		// period's end - plus anyone who logged anyway, so the count never exceeds the total.
+		// RESOURCES CARD (Dec 2026): the same people Team Compliance counts as "in scope" -
+		// every active employee in the report's scope and department filter (client-location
+		// staff are already left out of employeeIds) - plus anyone who logged anyway, so the
+		// count never exceeds the total.
 		var reportingIds = contributions.Select(c => c.EmployeeId).ToHashSet();
-		var periodEnd = toDate ?? weekTo.AddDays(6);
 		var expectedIds = new HashSet<int>(reportingIds);
+		// A deactivated person is counted only for weeks they have data in - the same
+		// rule Team Compliance uses (any task line or timesheet record that week).
+		var hadDataIds = rangeEntries.Select(x => x.EmployeeId)
+			.Concat(rangeWeekRecords.Select(x => x.EmployeeId))
+			.ToHashSet();
 		foreach (var id in employeeIds)
 		{
-			if (!employeeById.TryGetValue(id, out var e) || !e.IsActive) continue;
+			if (!employeeById.TryGetValue(id, out var e)) continue;
+			if (!e.IsActive && !hadDataIds.Contains(id)) continue;
 			if (departmentId is int filterDept && e.DepartmentId != filterDept) continue;
-			if (DateOnly.FromDateTime(e.CreatedAt) > periodEnd) continue;
-			if (!AccessControlService.RequiresTimesheet(e)) continue;
 			expectedIds.Add(id);
 		}
 

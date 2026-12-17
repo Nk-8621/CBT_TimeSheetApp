@@ -63,7 +63,9 @@ public class AccessControlService(IEmployeeRepository employeeRepository) : IAcc
 		// manager exactly like a normal approval does.
 		if (requiresTimesheet) nav.Add("req");
 		if (isLevel1ApproverForSomeone) nav.Add("ap1");
-		if (isLevel2ApproverForSomeone) nav.Add("ap2");
+		// LEVEL 2 BY ADMIN (Dec 2026): Level 2 approvers don't use the app, so admins
+		// approve / return every Level 2 week on their behalf.
+		if (isLevel2ApproverForSomeone || isAdmin) nav.Add("ap2");
 		// Request approval is Level 1 only - there's no Level 2 step for these.
 		if (isLevel1ApproverForSomeone) nav.Add("reqap");
 		if (isLevel1ApproverForSomeone || isLevel2ApproverForSomeone || isAdmin) { nav.Add("team"); nav.Add("rep"); }
@@ -77,4 +79,4 @@ public class AccessControlService(IEmployeeRepository employeeRepository) : IAcc
 
 		return new AccessProfileDto(employee.EmployeeCode, isAdmin, requiresTimesheet, isLevel1ApproverForSomeone, isLevel2ApproverForSomeone, nav);
 	}
-}
+}

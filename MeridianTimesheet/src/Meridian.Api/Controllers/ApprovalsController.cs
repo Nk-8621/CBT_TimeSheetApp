@@ -47,14 +47,14 @@ public class ApprovalsController(IWeekApprovalService approvalService, ICurrentU
 	public async Task<IActionResult> ApproveLevel2(string employeeCode, DateOnly weekStart, [FromBody] ApproveWeekRequest? request, CancellationToken ct)
 	{
 		if (CurrentUser.EmployeeCode is null) return Unauthorized();
-		return Ok(await approvalService.ApproveLevel2Async(employeeCode, weekStart, CurrentUser.EmployeeCode, request?.Comment, ct));
+		return Ok(await approvalService.ApproveLevel2Async(employeeCode, weekStart, CurrentUser.EmployeeCode, request?.Comment, currentUser.IsAdmin, ct));
 	}
 
 	[HttpPost("{employeeCode}/{weekStart}/reject")]
 	public async Task<IActionResult> Reject(string employeeCode, DateOnly weekStart, [FromBody] RejectWeekRequest request, CancellationToken ct)
 	{
 		if (CurrentUser.EmployeeCode is null) return Unauthorized();
-		return Ok(await approvalService.RejectAsync(employeeCode, weekStart, CurrentUser.EmployeeCode, request.Reason, ct));
+		return Ok(await approvalService.RejectAsync(employeeCode, weekStart, CurrentUser.EmployeeCode, request.Reason, currentUser.IsAdmin, ct));
 	}
 
 	/// <summary>The calling approver's own pending queue (their Level 1 or Level 2 inbox).</summary>
@@ -62,7 +62,7 @@ public class ApprovalsController(IWeekApprovalService approvalService, ICurrentU
 	public async Task<IActionResult> GetPending([FromQuery] bool level2, CancellationToken ct)
 	{
 		if (CurrentUser.EmployeeCode is null) return Unauthorized();
-		return Ok(await approvalService.GetPendingForApproverAsync(CurrentUser.EmployeeCode, level2, ct));
+		return Ok(await approvalService.GetPendingForApproverAsync(CurrentUser.EmployeeCode, level2, currentUser.IsAdmin, ct));
 	}
 
 	/// <summary>The full-detail queue — flags, line-level detail, billable split —
@@ -71,7 +71,7 @@ public class ApprovalsController(IWeekApprovalService approvalService, ICurrentU
 	public async Task<IActionResult> GetQueue([FromQuery] bool level2, CancellationToken ct)
 	{
 		if (CurrentUser.EmployeeCode is null) return Unauthorized();
-		return Ok(await approvalService.GetApprovalQueueAsync(CurrentUser.EmployeeCode, level2, ct));
+		return Ok(await approvalService.GetApprovalQueueAsync(CurrentUser.EmployeeCode, level2, currentUser.IsAdmin, ct));
 	}
 
 	/// <summary>Level 1 page, "Returned by Level 2" tab: weeks the caller

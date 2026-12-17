@@ -40,5 +40,7 @@ public record ApprovalQueueItemDto(
 	IReadOnlyList<DayTypeDto> DayTypes,
 	// Filled only for the "Returned by Level 2" list: who returned the week and why.
 	string? ReturnedByName = null,
-	string? ReturnReason = null
+	string? ReturnReason = null,
+	// Filled only on an admin's Level 2 queue: whose Level 2 approval this is.
+	string? Level2ApproverName = null
 );
