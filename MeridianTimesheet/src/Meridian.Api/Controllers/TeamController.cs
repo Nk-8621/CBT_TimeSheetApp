@@ -29,15 +29,18 @@ namespace Meridian.Api.Controllers
 		/// <summary>TEAM COMPLIANCE DOWNLOAD (Dec 2026): the week as an Excel file -
 		/// "Summary" (one row per person) and "Task details" (every task line, plus
 		/// Not Started people). Same people as the screen: everyone for an admin,
-		/// otherwise the caller's direct reports.</summary>
+		/// otherwise the caller's direct reports. manager (optional, the Reporting manager
+		/// dropdown): only that manager's direct reports.</summary>
 		[HttpGet("compliance/export")]
-		public async Task<IActionResult> ExportCompliance([FromQuery] DateOnly weekStart, CancellationToken ct)
+		public async Task<IActionResult> ExportCompliance([FromQuery] DateOnly weekStart, CancellationToken ct, [FromQuery] string? manager = null)
 		{
 			if (currentUser.EmployeeCode is null) return Unauthorized();
 
-			var people = currentUser.IsAdmin
+			IReadOnlyList<Meridian.Application.DTOs.TeamComplianceRowDto> people = currentUser.IsAdmin
 				? await teamService.GetComplianceForAllAsync(weekStart, ct)
 				: await teamService.GetComplianceForManagerAsync(currentUser.EmployeeCode, weekStart, ct);
+			if (!string.IsNullOrWhiteSpace(manager))
+				people = people.Where(p => string.Equals(p.ManagerName, manager.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
 
 			var scope = currentUser.IsAdmin
 				? await employeeService.GetAllAsync(ct)
