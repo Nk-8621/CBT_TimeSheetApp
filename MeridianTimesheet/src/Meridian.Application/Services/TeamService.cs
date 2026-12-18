@@ -57,6 +57,14 @@ public class TeamService(
 		var allWeeks = await weekRecordRepository.GetForEmployeesAsync(employeeIds, weekStart, weekStart, ct);
 		var weekByEmployee = allWeeks.ToDictionary(w => w.EmployeeId);
 
+		// REPORTING MANAGER (Dec 2026): each manager looked up once.
+		var managerNameById = new Dictionary<int, string>();
+		foreach (var managerId in employees.Where(e => e.ManagerEmployeeId is not null).Select(e => e.ManagerEmployeeId!.Value).Distinct())
+		{
+			var manager = employees.FirstOrDefault(e => e.EmployeeId == managerId) ?? await employeeRepository.GetByIdAsync(managerId, ct);
+			if (manager is not null) managerNameById[managerId] = manager.FullName;
+		}
+
 		var rows = new List<TeamComplianceRowDto>(employees.Count);
 		foreach (var employee in employees)
 		{
@@ -89,7 +97,8 @@ public class TeamService(
 				dailyHours, dayTypeDtos.Select(d => d.DayType).ToArray(),
 				dayTypeDtos.Select(d => d.RequestType).ToArray(), capacity,
 				billable, partialBillable, nonBillable,
-				reminderSettings.IsExcluded(employee.EmployeeCode)
+				reminderSettings.IsExcluded(employee.EmployeeCode),
+				employee.ManagerEmployeeId is int mid && managerNameById.TryGetValue(mid, out var managerName) ? managerName : null
 			));
 		}
 		return rows.OrderBy(r => r.FullName).ToList();

@@ -16,7 +16,9 @@ public record TeamComplianceRowDto(
 	decimal PartialBillableHours,
 	decimal NonBillableHours,
 	// NEVER NOTIFY (Dec 2026): in Common/NotifyExclusions.cs - not offered in the Notify box.
-	bool ExcludedFromNotify = false
+	bool ExcludedFromNotify = false,
+	// REPORTING MANAGER (Dec 2026): for the manager filter and "Reports to" line.
+	string? ManagerName = null
 );
 
 public record ProjectHoursReportRowDto(
