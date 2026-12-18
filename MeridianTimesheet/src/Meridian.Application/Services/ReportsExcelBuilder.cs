@@ -28,7 +28,12 @@ public static class ReportsExcelBuilder
 		string timesheetStatus,
 		string generatedBy,
 		DateTime generatedOn,
-		IReadOnlyList<ReportTaskLineDto>? taskLines = null)
+		IReadOnlyList<ReportTaskLineDto>? taskLines = null,
+		// REPORT LEAVES (Dec 2026): each person's day types per week (W/L/LH/...), and the
+		// report's dates - leave days inside them show L / L½ in Task details.
+		IReadOnlyDictionary<(string EmployeeCode, DateOnly WeekStart), string[]>? dayTypes = null,
+		DateOnly? rangeFrom = null,
+		DateOnly? rangeTo = null)
 	{
 		using var workbook = new XLWorkbook();
 
@@ -36,7 +41,7 @@ public static class ReportsExcelBuilder
 		AddRollupSheet(workbook, "Department-wise", "Department", summary.DepartmentWise);
 		AddRollupSheet(workbook, "Customer-Internal", "Customer / Internal", summary.AccountWise);
 		AddRollupSheet(workbook, "Project-wise", "Project", summary.ProjectWise);
-		if (taskLines is not null) AddTaskDetailsSheet(workbook, taskLines); // REPORT TASK DETAILS (Dec 2026)
+		if (taskLines is not null) AddTaskDetailsSheet(workbook, taskLines, dayTypes, rangeFrom, rangeTo); // REPORT TASK DETAILS (Dec 2026)
 
 		using var stream = new MemoryStream();
 		workbook.SaveAs(stream);
@@ -171,7 +176,8 @@ public static class ReportsExcelBuilder
 
 	/// <summary>REPORT TASK DETAILS (Dec 2026): one row per task line per week.
 	/// Day columns show only the days inside the report's dates.</summary>
-	private static void AddTaskDetailsSheet(XLWorkbook workbook, IReadOnlyList<ReportTaskLineDto> lines)
+	private static void AddTaskDetailsSheet(XLWorkbook workbook, IReadOnlyList<ReportTaskLineDto> lines,
+		IReadOnlyDictionary<(string EmployeeCode, DateOnly WeekStart), string[]>? dayTypes = null, DateOnly? rangeFrom = null, DateOnly? rangeTo = null)
 	{
 		var sheet = workbook.Worksheets.Add("Task details");
 		var headers = new[]
@@ -201,10 +207,15 @@ public static class ReportsExcelBuilder
 			sheet.Cell(row, 10).Value = line.UserStory;
 			sheet.Cell(row, 11).Value = line.Task;
 			sheet.Cell(row, 12).Value = line.Classification;
+			string[]? types = null;
+			dayTypes?.TryGetValue((line.EmployeeCode.ToUpperInvariant(), line.WeekStartDate), out types);
 			for (var i = 0; i < 7; i++)
 			{
 				var h = i < line.HoursByDay.Length ? line.HoursByDay[i] : 0;
-				if (h != 0) SetHours(sheet.Cell(row, 13 + i), h);
+				var date = line.WeekStartDate.AddDays(i);
+				var inRange = (rangeFrom is not DateOnly f || date >= f) && (rangeTo is not DateOnly t || date <= t);
+				var dayType = inRange && types is not null && i < types.Length ? types[i] : null;
+				WriteDayCell(sheet.Cell(row, 13 + i), h, dayType);
 			}
 			SetHours(sheet.Cell(row, 20), line.TotalHours);
 			sheet.Cell(row, 21).Value = line.WeekStatus;
@@ -371,15 +382,7 @@ public static class ReportsExcelBuilder
 				var cell = sheet.Cell(row, firstDayCol + i);
 				var h = i < line.HoursByDay.Length ? line.HoursByDay[i] : 0;
 				var dayType = person is not null && i < person.DailyDayTypes.Length ? person.DailyDayTypes[i] : null;
-				// Leave days: "L" (full day) / "L½" (half day), with any hours logged in front.
-				if (dayType == "L")
-					cell.Value = h != 0 ? $"{h:0.#} (L)" : "L";
-				else if (dayType == "LH")
-					cell.Value = h != 0 ? $"{h:0.#} (L½)" : "L½";
-				else if (h != 0) { SetHours(cell, h); continue; }
-				else continue;
-				cell.Style.Font.FontColor = NotStartedInk;
-				cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+				WriteDayCell(cell, h, dayType);
 			}
 			SetHours(sheet.Cell(row, 21), line.TotalHours);
 			sheet.Cell(row, 22).Value = line.WeekStatus;
@@ -403,6 +406,24 @@ public static class ReportsExcelBuilder
 		sheet.SheetView.FreezeRows(1);
 		if (lastDataRow > 1)
 			sheet.Range(1, 1, lastDataRow, headers.Length).SetAutoFilter();
+	}
+
+	/// <summary>A day's cell in Task details: the hours, or on a leave day "L" (full day) /
+	/// "L½" (half day) in red, with any hours logged in front. The leave text is not
+	/// counted in any total.</summary>
+	private static void WriteDayCell(IXLCell cell, decimal hours, string? dayType)
+	{
+		if (dayType == "L")
+			cell.Value = hours != 0 ? $"{hours:0.#} (L)" : "L";
+		else if (dayType == "LH")
+			cell.Value = hours != 0 ? $"{hours:0.#} (L½)" : "L½";
+		else
+		{
+			if (hours != 0) SetHours(cell, hours);
+			return;
+		}
+		cell.Style.Font.FontColor = NotStartedInk;
+		cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
 	}
 
 	private static void WriteHeader(IXLWorksheet sheet, int row, string[] headers)

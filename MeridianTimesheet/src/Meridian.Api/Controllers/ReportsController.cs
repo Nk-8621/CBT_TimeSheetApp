@@ -8,7 +8,7 @@ namespace Meridian.Api.Controllers;
 [ApiController]
 [Route("api/reports")]
 [Authorize]
-public class ReportsController(IReportsService reportsService, IEmployeeService employeeService, IMasterDataService masterDataService, ICurrentUserService currentUser) : ControllerBase
+public class ReportsController(IReportsService reportsService, IEmployeeService employeeService, IMasterDataService masterDataService, ICurrentUserService currentUser, IDayTypeResolutionService dayTypeResolutionService) : ControllerBase
 {
 	/// <summary>Hours by project for one week — Admin sees the whole
 	/// organization, everyone else sees their own direct reports.</summary>
@@ -98,7 +98,18 @@ public class ReportsController(IReportsService reportsService, IEmployeeService 
 		var notStarted = await reportsService.GetNotStartedLinesAsync(employeeIds, weekFrom, weekTo, departmentId, ct);
 		taskLines = [.. taskLines, .. notStarted];
 
-		var bytes = ReportsExcelBuilder.Build(summary, period, departmentName, statusLabel, generatedBy, DateTime.Now, taskLines);
+		// REPORT LEAVES (Dec 2026): day types (KEKA leave + approved requests, as on the
+		// timesheet) for each person-week in Task details, so leave days show L / L½.
+		var idByCode = scopeEmployees.ToDictionary(e => e.EmployeeCode.ToUpperInvariant(), e => e.Id);
+		var dayTypes = new Dictionary<(string EmployeeCode, DateOnly WeekStart), string[]>();
+		foreach (var key in taskLines.Select(l => (EmployeeCode: l.EmployeeCode.ToUpperInvariant(), l.WeekStartDate)).Distinct())
+		{
+			if (!idByCode.TryGetValue(key.EmployeeCode, out var employeeId)) continue;
+			var days = await dayTypeResolutionService.ResolveWeekAsync(employeeId, key.WeekStartDate, ct);
+			dayTypes[(key.EmployeeCode, key.WeekStartDate)] = days.Select(d => d.DayType).ToArray();
+		}
+
+		var bytes = ReportsExcelBuilder.Build(summary, period, departmentName, statusLabel, generatedBy, DateTime.Now, taskLines, dayTypes, fromDate, toDate);
 		var fileName = $"Hours-Report-{fromDate:yyyy-MM-dd}-to-{toDate:yyyy-MM-dd}.xlsx";
 		return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
 	}
