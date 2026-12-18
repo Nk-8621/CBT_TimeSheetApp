@@ -197,11 +197,12 @@ public static class ReportsExcelBuilder
 		var sheet = workbook.Worksheets.Add("Task details");
 		var headers = new[]
 		{
-			"Week", "Emp code", "Employee", "Designation", "Department", "Customer / Internal", "Customer department", "Project code", "Project",
+			"Week", "Emp code", "Employee", "Designation", "Department", "Customer / Internal", "Project",
 			"User story", "Task", "Type", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun", "Total H", "Week status",
 		};
 		WriteHeader(sheet, 1, headers);
-		var widths = new double[] { 12, 10, 26, 26, 16, 24, 18, 12, 28, 34, 40, 14, 6, 6, 6, 6, 6, 6, 6, 9, 16 };
+		// Customer department and Project code left out (Dec 2026).
+		var widths = new double[] { 12, 10, 26, 26, 16, 24, 28, 34, 40, 14, 7, 7, 7, 7, 7, 7, 7, 9, 16 };
 		for (var col = 1; col <= widths.Length; col++)
 			sheet.Column(col).Width = widths[col - 1];
 
@@ -216,12 +217,10 @@ public static class ReportsExcelBuilder
 			sheet.Cell(row, 4).Value = line.Designation;
 			sheet.Cell(row, 5).Value = line.Department;
 			sheet.Cell(row, 6).Value = line.CustomerName;
-			sheet.Cell(row, 7).Value = line.CustomerDepartment;
-			sheet.Cell(row, 8).Value = line.ProjectCode;
-			sheet.Cell(row, 9).Value = line.ProjectName;
-			sheet.Cell(row, 10).Value = line.UserStory;
-			sheet.Cell(row, 11).Value = line.Task;
-			sheet.Cell(row, 12).Value = line.Classification;
+			sheet.Cell(row, 7).Value = line.ProjectName;
+			sheet.Cell(row, 8).Value = line.UserStory;
+			sheet.Cell(row, 9).Value = line.Task;
+			sheet.Cell(row, 10).Value = line.Classification;
 			string[]? types = null;
 			dayTypes?.TryGetValue((line.EmployeeCode.ToUpperInvariant(), line.WeekStartDate), out types);
 			for (var i = 0; i < 7; i++)
@@ -230,17 +229,17 @@ public static class ReportsExcelBuilder
 				var date = line.WeekStartDate.AddDays(i);
 				var inRange = (rangeFrom is not DateOnly f || date >= f) && (rangeTo is not DateOnly t || date <= t);
 				var dayType = inRange && types is not null && i < types.Length ? types[i] : null;
-				WriteDayCell(sheet.Cell(row, 13 + i), h, dayType);
+				WriteDayCell(sheet.Cell(row, 11 + i), h, dayType);
 			}
-			SetHours(sheet.Cell(row, 20), line.TotalHours);
-			sheet.Cell(row, 21).Value = line.WeekStatus;
+			SetHours(sheet.Cell(row, 18), line.TotalHours);
+			sheet.Cell(row, 19).Value = line.WeekStatus;
 			// REPORT NOT STARTED (Dec 2026): nothing logged that week - light red row.
 			var notStarted = line.WeekStatus == "Not Started";
 			StyleRow(sheet, row, headers.Length, bold: false, fill: notStarted ? NotStartedFill : null);
 			if (notStarted)
 			{
-				sheet.Cell(row, 21).Style.Font.FontColor = NotStartedInk;
-				sheet.Cell(row, 21).Style.Font.Bold = true;
+				sheet.Cell(row, 19).Style.Font.FontColor = NotStartedInk;
+				sheet.Cell(row, 19).Style.Font.Bold = true;
 			}
 		}
 		var lastDataRow = row;
@@ -248,8 +247,8 @@ public static class ReportsExcelBuilder
 		row++;
 		sheet.Cell(row, 1).Value = "Total";
 		for (var i = 0; i < 7; i++)
-			SetHours(sheet.Cell(row, 13 + i), lines.Sum(l => i < l.HoursByDay.Length ? l.HoursByDay[i] : 0));
-		SetHours(sheet.Cell(row, 20), lines.Sum(l => l.TotalHours));
+			SetHours(sheet.Cell(row, 11 + i), lines.Sum(l => i < l.HoursByDay.Length ? l.HoursByDay[i] : 0));
+		SetHours(sheet.Cell(row, 18), lines.Sum(l => l.TotalHours));
 		StyleRow(sheet, row, headers.Length, bold: true, fill: TotalFill);
 
 		sheet.SheetView.FreezeRows(1);
@@ -364,14 +363,15 @@ public static class ReportsExcelBuilder
 		var sheet = workbook.Worksheets.Add("Task details");
 		var headers = new[]
 		{
-			"Week", "Emp code", "Employee", "Designation", "Department", "Reporting manager", "Customer / Internal", "Customer department", "Project code", "Project",
+			"Week", "Emp code", "Employee", "Designation", "Department", "Reporting manager", "Customer / Internal", "Project",
 			"User story", "Task", "Type", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun", "Total H", "Week status",
 		};
 		WriteHeader(sheet, 1, headers);
-		var widths = new double[] { 12, 10, 26, 26, 16, 24, 24, 18, 12, 28, 34, 40, 14, 7, 7, 7, 7, 7, 7, 7, 9, 16 };
+		// Customer department and Project code left out (Dec 2026).
+		var widths = new double[] { 12, 10, 26, 26, 16, 24, 24, 28, 34, 40, 14, 7, 7, 7, 7, 7, 7, 7, 9, 16 };
 		for (var col = 1; col <= widths.Length; col++)
 			sheet.Column(col).Width = widths[col - 1];
-		const int firstDayCol = 14;
+		const int firstDayCol = 12;
 
 		var row = 1;
 		foreach (var line in lines)
@@ -386,12 +386,10 @@ public static class ReportsExcelBuilder
 			sheet.Cell(row, 5).Value = line.Department;
 			sheet.Cell(row, 6).Value = person?.ManagerName ?? "";
 			sheet.Cell(row, 7).Value = line.CustomerName;
-			sheet.Cell(row, 8).Value = line.CustomerDepartment;
-			sheet.Cell(row, 9).Value = line.ProjectCode;
-			sheet.Cell(row, 10).Value = line.ProjectName;
-			sheet.Cell(row, 11).Value = line.UserStory;
-			sheet.Cell(row, 12).Value = line.Task;
-			sheet.Cell(row, 13).Value = line.Classification;
+			sheet.Cell(row, 8).Value = line.ProjectName;
+			sheet.Cell(row, 9).Value = line.UserStory;
+			sheet.Cell(row, 10).Value = line.Task;
+			sheet.Cell(row, 11).Value = line.Classification;
 			for (var i = 0; i < 7; i++)
 			{
 				var cell = sheet.Cell(row, firstDayCol + i);
@@ -399,14 +397,14 @@ public static class ReportsExcelBuilder
 				var dayType = person is not null && i < person.DailyDayTypes.Length ? person.DailyDayTypes[i] : null;
 				WriteDayCell(cell, h, dayType);
 			}
-			SetHours(sheet.Cell(row, 21), line.TotalHours);
-			sheet.Cell(row, 22).Value = line.WeekStatus;
+			SetHours(sheet.Cell(row, 19), line.TotalHours);
+			sheet.Cell(row, 20).Value = line.WeekStatus;
 			var notStarted = line.WeekStatus == "Not Started";
 			StyleRow(sheet, row, headers.Length, bold: false, fill: notStarted ? NotStartedFill : null);
 			if (notStarted)
 			{
-				sheet.Cell(row, 22).Style.Font.FontColor = NotStartedInk;
-				sheet.Cell(row, 22).Style.Font.Bold = true;
+				sheet.Cell(row, 20).Style.Font.FontColor = NotStartedInk;
+				sheet.Cell(row, 20).Style.Font.Bold = true;
 			}
 		}
 		var lastDataRow = row;
@@ -415,7 +413,7 @@ public static class ReportsExcelBuilder
 		sheet.Cell(row, 1).Value = "Total";
 		for (var i = 0; i < 7; i++)
 			SetHours(sheet.Cell(row, firstDayCol + i), lines.Sum(l => i < l.HoursByDay.Length ? l.HoursByDay[i] : 0));
-		SetHours(sheet.Cell(row, 21), lines.Sum(l => l.TotalHours));
+		SetHours(sheet.Cell(row, 19), lines.Sum(l => l.TotalHours));
 		StyleRow(sheet, row, headers.Length, bold: true, fill: TotalFill);
 
 		sheet.SheetView.FreezeRows(1);
