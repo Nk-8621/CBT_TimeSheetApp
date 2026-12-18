@@ -281,7 +281,7 @@ public class ReportsService(
 			return (e.FullName, $"{e.Designation} · {deptName}");
 		}
 
-		List<ReportRollupRowDto> BuildRollup(IEnumerable<IGrouping<int, Contribution>> groups, Func<int, (string Label, string Sub)> labelOf, bool includeResources = false)
+		List<ReportRollupRowDto> BuildRollup(IEnumerable<IGrouping<int, Contribution>> groups, Func<int, (string Label, string Sub)> labelOf, bool includeResources = false, bool employeeLevel = false)
 		{
 			return groups
 				.Select(g =>
@@ -293,9 +293,10 @@ public class ReportsService(
 					var total = g.Sum(x => x.Hours);
 					var resources = g.Select(x => x.EmployeeId).Distinct().Count();
 					var resourceRows = includeResources
-						? BuildRollup(g.GroupBy(x => x.EmployeeId), ResourceLabel)
+						? BuildRollup(g.GroupBy(x => x.EmployeeId), ResourceLabel, employeeLevel: true)
 						: null;
-					return new ReportRollupRowDto(label, sub, total, billable, partialBillable, nonBillable, resources, resourceRows);
+					var employeeCode = employeeLevel && employeeById.TryGetValue(g.Key, out var who) ? who.EmployeeCode : null;
+					return new ReportRollupRowDto(label, sub, total, billable, partialBillable, nonBillable, resources, resourceRows, employeeCode);
 				})
 				.OrderByDescending(r => r.TotalHours)
 				.ToList();

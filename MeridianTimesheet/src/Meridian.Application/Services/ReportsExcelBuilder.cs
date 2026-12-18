@@ -33,14 +33,17 @@ public static class ReportsExcelBuilder
 		// report's dates - leave days inside them show L / L½ in Task details.
 		IReadOnlyDictionary<(string EmployeeCode, DateOnly WeekStart), string[]>? dayTypes = null,
 		DateOnly? rangeFrom = null,
-		DateOnly? rangeTo = null)
+		DateOnly? rangeTo = null,
+		// REPORT LEAVES (Dec 2026): leave days per employee code within the report's dates -
+		// adds a "Leaves" column to the Department-wise / Customer-Internal / Project-wise sheets.
+		IReadOnlyDictionary<string, decimal>? leaveDaysByCode = null)
 	{
 		using var workbook = new XLWorkbook();
 
 		AddSummarySheet(workbook, summary, period, department, timesheetStatus, generatedBy, generatedOn);
-		AddRollupSheet(workbook, "Department-wise", "Department", summary.DepartmentWise);
-		AddRollupSheet(workbook, "Customer-Internal", "Customer / Internal", summary.AccountWise);
-		AddRollupSheet(workbook, "Project-wise", "Project", summary.ProjectWise);
+		AddRollupSheet(workbook, "Department-wise", "Department", summary.DepartmentWise, leaveDaysByCode);
+		AddRollupSheet(workbook, "Customer-Internal", "Customer / Internal", summary.AccountWise, leaveDaysByCode);
+		AddRollupSheet(workbook, "Project-wise", "Project", summary.ProjectWise, leaveDaysByCode);
 		if (taskLines is not null) AddTaskDetailsSheet(workbook, taskLines, dayTypes, rangeFrom, rangeTo); // REPORT TASK DETAILS (Dec 2026)
 
 		using var stream = new MemoryStream();
@@ -117,18 +120,23 @@ public static class ReportsExcelBuilder
 		sheet.Column(3).Width = 12;
 	}
 
-	private static void AddRollupSheet(XLWorkbook workbook, string sheetName, string groupHeading, IReadOnlyList<ReportRollupRowDto> rows)
+	private static void AddRollupSheet(XLWorkbook workbook, string sheetName, string groupHeading, IReadOnlyList<ReportRollupRowDto> rows,
+		IReadOnlyDictionary<string, decimal>? leaveDaysByCode = null)
 	{
 		var sheet = workbook.Worksheets.Add(sheetName);
+		var withLeaves = leaveDaysByCode is not null;
+		decimal LeavesOf(ReportRollupRowDto employee) =>
+			employee.EmployeeCode is string code && leaveDaysByCode!.TryGetValue(code.ToUpperInvariant(), out var days) ? days : 0m;
 
 		var headers = new[]
 		{
 			groupHeading, "Detail", "Employee", "Designation · Department",
 			"Total H", "Billable H", "Billable %", "Partial H", "Partial %", "Non-bill H", "Non-bill %",
 		};
+		if (withLeaves) headers = [.. headers, "Leaves"];
 		WriteHeader(sheet, 1, headers);
 
-		var widths = new double[] { 34, 30, 30, 36, 10, 11, 11, 10, 10, 11, 11 };
+		var widths = new double[] { 34, 30, 30, 36, 10, 11, 11, 10, 10, 11, 11, 9 };
 		for (var col = 1; col <= widths.Length; col++)
 			sheet.Column(col).Width = widths[col - 1];
 
@@ -140,6 +148,8 @@ public static class ReportsExcelBuilder
 			sheet.Cell(row, 1).Value = group.Key;
 			sheet.Cell(row, 2).Value = group.SubLabel;
 			WriteHourColumns(sheet, row, group);
+			// REPORT LEAVES (Dec 2026): the group's people's leave days added up.
+			if (withLeaves) SetLeaveDays(sheet.Cell(row, 12), (group.Resources ?? []).Sum(LeavesOf));
 			StyleRow(sheet, row, headers.Length, bold: true, fill: GroupFill);
 
 			// ... then one row per employee behind it.
@@ -150,6 +160,7 @@ public static class ReportsExcelBuilder
 				sheet.Cell(row, 3).Style.Alignment.Indent = 1;
 				sheet.Cell(row, 4).Value = employee.SubLabel;
 				WriteHourColumns(sheet, row, employee);
+				if (withLeaves) SetLeaveDays(sheet.Cell(row, 12), LeavesOf(employee));
 				StyleRow(sheet, row, headers.Length, bold: false, fill: null);
 			}
 		}
@@ -167,6 +178,10 @@ public static class ReportsExcelBuilder
 			rows.Sum(r => r.NonBillableHours),
 			0);
 		WriteHourColumns(sheet, row, totals);
+		// Total: each person counted once, even if they appear under several groups.
+		if (withLeaves)
+			SetLeaveDays(sheet.Cell(row, 12), rows.SelectMany(r => r.Resources ?? [])
+				.GroupBy(e => e.EmployeeCode ?? e.Key).Sum(g => LeavesOf(g.First())));
 		StyleRow(sheet, row, headers.Length, bold: true, fill: TotalFill);
 
 		sheet.SheetView.FreezeRows(1);
@@ -461,6 +476,12 @@ public static class ReportsExcelBuilder
 			cell.Style.Border.BottomBorderColor = TotalFill;
 			if (fill is not null) cell.Style.Fill.BackgroundColor = fill;
 		}
+	}
+
+	private static void SetLeaveDays(IXLCell cell, decimal days)
+	{
+		cell.Value = (double)days;
+		cell.Style.NumberFormat.Format = "0.#";
 	}
 
 	private static void SetHours(IXLCell cell, decimal hours)

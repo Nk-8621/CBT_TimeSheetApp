@@ -47,7 +47,9 @@ public record ReportRollupRowDto(
 	// RESOURCE EXPANSION (Nov 2026): the employees behind this row, each with
 	// their own hours split. Filled for the Department / Customer / Project
 	// tabs only; null elsewhere.
-	IReadOnlyList<ReportRollupRowDto>? Resources = null
+	IReadOnlyList<ReportRollupRowDto>? Resources = null,
+	// REPORT LEAVES (Dec 2026): set on the employee rows only, to match their leave days.
+	string? EmployeeCode = null
 );
 
 /// <summary>The full Reports screen payload — top KPIs plus all five rollup
