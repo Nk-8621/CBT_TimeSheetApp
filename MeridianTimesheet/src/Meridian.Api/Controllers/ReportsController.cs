@@ -126,7 +126,15 @@ public class ReportsController(IReportsService reportsService, IEmployeeService 
 			leaveDaysByCode[code] = leaveDays;
 		}
 
-		var bytes = ReportsExcelBuilder.Build(summary, period, departmentName, statusLabel, generatedBy, DateTime.Now, taskLines, dayTypes, fromDate, toDate, leaveDaysByCode);
+		// REPORT MANAGER (Dec 2026): each person's reporting manager for Task details
+		// (managers can be outside the caller's own scope, so look them up in everyone).
+		var everyone = await employeeService.GetAllAsync(ct);
+		var nameById = everyone.ToDictionary(e => e.Id, e => e.FullName);
+		var managerByCode = scopeEmployees
+			.Where(e => e.ManagerEmployeeId is int mid && nameById.ContainsKey(mid))
+			.ToDictionary(e => e.EmployeeCode.ToUpperInvariant(), e => nameById[e.ManagerEmployeeId!.Value]);
+
+		var bytes = ReportsExcelBuilder.Build(summary, period, departmentName, statusLabel, generatedBy, DateTime.Now, taskLines, dayTypes, fromDate, toDate, leaveDaysByCode, managerByCode);
 		var fileName = $"Hours-Report-{fromDate:yyyy-MM-dd}-to-{toDate:yyyy-MM-dd}.xlsx";
 		return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
 	}
