@@ -25,5 +25,14 @@ namespace Meridian.Api.Controllers
 			if (!currentUser.IsAdmin) return Forbid();
 			return Ok(await teamService.GetComplianceForAllAsync(weekStart, ct));
 		}
+
+		/// <summary>CLIENT LOCATION (Dec 2026): how many people at a client location are in
+		/// the caller's Team Compliance scope (all of them for an admin).</summary>
+		[HttpGet("client-location-count")]
+		public async Task<IActionResult> GetClientLocationCount(CancellationToken ct)
+		{
+			if (currentUser.EmployeeCode is null) return Unauthorized();
+			return Ok(await teamService.GetClientLocationCountAsync(currentUser.IsAdmin ? null : currentUser.EmployeeCode, ct));
+		}
 	}
 }

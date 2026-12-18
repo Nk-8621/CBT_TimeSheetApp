@@ -30,6 +30,20 @@ public class TeamService(
 		return await BuildRowsAsync(everyone, weekStart, ct);
 	}
 
+	public async Task<int> GetClientLocationCountAsync(string? managerEmployeeCode, CancellationToken ct = default)
+	{
+		IReadOnlyList<Employee> people;
+		if (managerEmployeeCode is null)
+			people = await employeeRepository.GetAllAsync(ct);
+		else
+		{
+			var manager = await employeeRepository.GetByCodeAsync(managerEmployeeCode, ct)
+				?? throw new EntityNotFoundException(nameof(Employee), managerEmployeeCode);
+			people = await employeeRepository.GetDirectReportsAsync(manager.EmployeeId, ct);
+		}
+		return people.Count(e => e.IsActive && e.IsAtClientLocation);
+	}
+
 	private async Task<IReadOnlyList<TeamComplianceRowDto>> BuildRowsAsync(IReadOnlyList<Employee> employees, DateOnly weekStart, CancellationToken ct)
 	{
 		var departments = await masterDataRepository.GetDepartmentsAsync(ct);

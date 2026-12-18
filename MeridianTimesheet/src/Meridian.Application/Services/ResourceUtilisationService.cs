@@ -9,7 +9,8 @@ namespace Meridian.Application.Services;
 /// RESOURCE UTILISATION (Dec 2026): one status per person per month, from the
 /// type the admin set when allocating the person to each project
 /// (Billable / Partial billable / Non-billable on the project allocation):
-///   OH - the person's department is an overhead department (Common/OverheadDepartments.cs)
+///   OH - the person's department is an overhead department (Common/OverheadDepartments.cs);
+///        CS people count as OH only while they are not on a client (Customer) project
 ///   B / PB / NB - every project they are allocated to that month has that type
 ///   MX - allocated to projects of different types (Mixed)
 ///   NA - not allocated to any project that month (Not allocated)
@@ -43,7 +44,9 @@ public class ResourceUtilisationService(
 
 		var employees = (await employeeRepository.GetAllAsync(ct)).Where(e => e.IsActive).ToList();
 		var departments = (await masterDataRepository.GetDepartmentsAsync(ct)).ToDictionary(d => d.DepartmentId);
-		var accountNameById = (await masterDataRepository.GetAccountsAsync(ct)).ToDictionary(a => a.AccountId, a => a.Name);
+		var accounts = await masterDataRepository.GetAccountsAsync(ct);
+		var accountNameById = accounts.ToDictionary(a => a.AccountId, a => a.Name);
+		var clientAccountIds = accounts.Where(a => a.AccountType == Meridian.Domain.Enums.AccountType.Customer).Select(a => a.AccountId).ToHashSet();
 		var projects = await masterDataRepository.GetProjectsWithAllocationsAsync(ct);
 		var allocationsByEmployee = projects
 			.SelectMany(p => p.EmployeeAllocations.Select(a => (Project: p, Allocation: a)))
@@ -58,6 +61,7 @@ public class ResourceUtilisationService(
 		{
 			departments.TryGetValue(employee.DepartmentId, out var dept);
 			var isOverhead = OverheadDepartments.Contains(dept?.Code);
+			var overheadUnlessClient = OverheadDepartments.IsUnlessOnClientProject(dept?.Code);
 			var addedOn = DateOnly.FromDateTime(employee.CreatedAt);
 			var allocations = allocationsByEmployee[employee.EmployeeId].ToList();
 
@@ -83,6 +87,7 @@ public class ResourceUtilisationService(
 				string status;
 				if (employee.IsAtClientLocation) status = "B";
 				else if (isOverhead) status = "OH";
+				else if (overheadUnlessClient && !active.Any(x => clientAccountIds.Contains(x.Project.AccountId))) status = "OH";
 				else if (active.Count == 0) status = "NA";
 				else
 				{
