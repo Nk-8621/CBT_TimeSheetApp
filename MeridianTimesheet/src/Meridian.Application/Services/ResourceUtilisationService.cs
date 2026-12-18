@@ -19,6 +19,9 @@ namespace Meridian.Application.Services;
 /// earlier month shows no status. From then on each person's CURRENT allocations
 /// are used for every month (the app keeps no allocation history), only while the
 /// project runs (project start / end dates, when set).
+/// HISTORY (Dec 2026): months before go-live (Jan-Oct 2026) come from HR's Resource
+/// Assignment sheet, loaded once into Carbynetech_MonthlyBillingStatus (script 63) -
+/// a blank month in the sheet shows no status. From Nov 2026 the allocations above.
 /// Timesheet hours are not used.
 /// CLIENT LOCATION (Dec 2026): people at a client location are counted as Billable (B)
 /// every month, whatever their project allocations say.
@@ -42,7 +45,12 @@ public class ResourceUtilisationService(
 		var today = DateOnly.FromDateTime(DateTime.Today);
 		var lastMonth = year < today.Year ? 12 : year > today.Year ? 0 : today.Month;
 
-		var employees = (await employeeRepository.GetAllAsync(ct)).Where(e => e.IsActive).ToList();
+		// HISTORY (Dec 2026): month-wise statuses loaded from HR's sheet for this year.
+		var history = (await employeeRepository.GetMonthlyBillingStatusesAsync(year, ct))
+			.ToDictionary(s => (s.EmployeeId, s.Month), s => s.Status);
+		var withHistory = history.Keys.Select(k => k.EmployeeId).ToHashSet();
+		// Active people, plus anyone who has left but has a status in an earlier month.
+		var employees = (await employeeRepository.GetAllAsync(ct)).Where(e => e.IsActive || withHistory.Contains(e.EmployeeId)).ToList();
 		var departments = (await masterDataRepository.GetDepartmentsAsync(ct)).ToDictionary(d => d.DepartmentId);
 		var accounts = await masterDataRepository.GetAccountsAsync(ct);
 		var accountNameById = accounts.ToDictionary(a => a.AccountId, a => a.Name);
@@ -71,6 +79,13 @@ public class ResourceUtilisationService(
 				if (m > lastMonth) continue;
 				var monthStart = new DateOnly(year, m, 1);
 				var monthEnd = monthStart.AddMonths(1).AddDays(-1);
+				// HISTORY (Dec 2026): before go-live, only the sheet's status (blank = no status).
+				if (monthEnd < DataStart)
+				{
+					if (history.TryGetValue((employee.EmployeeId, m), out var sheetStatus))
+						months[m - 1] = new(sheetStatus, "Excel", [], []);
+					continue;
+				}
 				// Before go-live, or before the person was added to the app, there is nothing to show.
 				if (monthEnd < DataStart || addedOn > monthEnd) continue;
 

@@ -48,6 +48,7 @@ public class MeridianDbContext(DbContextOptions<MeridianDbContext> options) : Db
     public DbSet<EmployeeEffectiveHours> EffectiveHoursRows => Set<EmployeeEffectiveHours>(); // EFFECTIVE HOURS (Dec 2026)
     public DbSet<AllocationChangeLog> AllocationChangeLogs => Set<AllocationChangeLog>(); // LEAD BILLING-TYPE CHANGE (Dec 2026)
     public DbSet<NotifyLog> NotifyLogs => Set<NotifyLog>(); // LAST NOTIFIED (Dec 2026)
+    public DbSet<MonthlyBillingStatus> MonthlyBillingStatuses => Set<MonthlyBillingStatus>(); // RESOURCE UTILISATION HISTORY (Dec 2026)
 
 	protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -86,5 +87,6 @@ public class MeridianDbContext(DbContextOptions<MeridianDbContext> options) : Db
         modelBuilder.ApplyConfiguration(new EmployeeEffectiveHoursConfiguration()); // EFFECTIVE HOURS (Dec 2026)
         modelBuilder.ApplyConfiguration(new AllocationChangeLogConfiguration()); // LEAD BILLING-TYPE CHANGE (Dec 2026)
         modelBuilder.ApplyConfiguration(new NotifyLogConfiguration()); // LAST NOTIFIED (Dec 2026)
+        modelBuilder.ApplyConfiguration(new MonthlyBillingStatusConfiguration()); // RESOURCE UTILISATION HISTORY (Dec 2026)
 	}
 }

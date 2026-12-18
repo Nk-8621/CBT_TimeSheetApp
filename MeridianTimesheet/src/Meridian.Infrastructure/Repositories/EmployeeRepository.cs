@@ -47,4 +47,7 @@ public class EmployeeRepository(MeridianDbContext db) : IEmployeeRepository
 
 	public void RemoveProjectAllocations(IEnumerable<EmployeeProjectAllocation> allocations) =>
 	db.EmployeeProjectAllocations.RemoveRange(allocations);
+
+	public async Task<IReadOnlyList<MonthlyBillingStatus>> GetMonthlyBillingStatusesAsync(int year, CancellationToken ct = default) =>
+		await db.MonthlyBillingStatuses.AsNoTracking().Where(s => s.Year == year).ToListAsync(ct);
 }

@@ -18,4 +18,7 @@ public interface IEmployeeRepository
 	Task<IReadOnlyList<EmployeeProjectAllocation>> GetProjectAllocationsAsync(int employeeId, CancellationToken ct = default);
 	Task AddProjectAllocationAsync(EmployeeProjectAllocation allocation, CancellationToken ct = default);
 	void RemoveProjectAllocations(IEnumerable<EmployeeProjectAllocation> allocations);
+
+	/// <summary>RESOURCE UTILISATION HISTORY (Dec 2026): the loaded month-wise billing types for a year.</summary>
+	Task<IReadOnlyList<MonthlyBillingStatus>> GetMonthlyBillingStatusesAsync(int year, CancellationToken ct = default);
 }
