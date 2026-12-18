@@ -96,7 +96,8 @@ public class TeamAllocationService(
 				?? throw new BusinessRuleException("Only the billing type of an existing project allocation can be changed. Adding projects is done by an admin.");
 			var category = string.IsNullOrWhiteSpace(item.BillingCategory) ? null : item.BillingCategory.Trim();
 			BillingClassificationRules.Validate(item.Classification, category);
-			if (item.Classification != "PartialBillable" && category is null)
+			// OH is optional for Non-billable (Dec 2026); Billable still needs AMS / T&M / FB.
+			if (item.Classification == "Billable" && category is null)
 				throw new BusinessRuleException($"Pick a billing category for {allocation.Project?.Name ?? "the project"}.");
 			if (allocation.Classification == item.Classification && allocation.BillingCategory == category) continue;
 

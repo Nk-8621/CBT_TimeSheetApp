@@ -19,7 +19,8 @@ namespace Meridian.Application.Services;
 /// are used for every month (the app keeps no allocation history), only while the
 /// project runs (project start / end dates, when set).
 /// Timesheet hours are not used.
-/// People at a client location are left out, like on Team Compliance.
+/// CLIENT LOCATION (Dec 2026): people at a client location are counted as Billable (B)
+/// every month, whatever their project allocations say.
 /// </summary>
 public class ResourceUtilisationService(
 	IEmployeeRepository employeeRepository,
@@ -40,7 +41,7 @@ public class ResourceUtilisationService(
 		var today = DateOnly.FromDateTime(DateTime.Today);
 		var lastMonth = year < today.Year ? 12 : year > today.Year ? 0 : today.Month;
 
-		var employees = (await employeeRepository.GetAllAsync(ct)).Where(e => !e.IsAtClientLocation && e.IsActive).ToList();
+		var employees = (await employeeRepository.GetAllAsync(ct)).Where(e => e.IsActive).ToList();
 		var departments = (await masterDataRepository.GetDepartmentsAsync(ct)).ToDictionary(d => d.DepartmentId);
 		var accountNameById = (await masterDataRepository.GetAccountsAsync(ct)).ToDictionary(a => a.AccountId, a => a.Name);
 		var projects = await masterDataRepository.GetProjectsWithAllocationsAsync(ct);
@@ -80,14 +81,15 @@ public class ResourceUtilisationService(
 					.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n).ToList();
 
 				string status;
-				if (isOverhead) status = "OH";
+				if (employee.IsAtClientLocation) status = "B";
+				else if (isOverhead) status = "OH";
 				else if (active.Count == 0) status = "NA";
 				else
 				{
 					var types = active.Select(x => Code(x.Allocation.Classification)).Distinct().ToList();
 					status = types.Count == 1 ? types[0] : "MX";
 				}
-				months[m - 1] = new(status, "Allocation", projectsThisMonth, clients);
+				months[m - 1] = new(status, employee.IsAtClientLocation ? "ClientLocation" : "Allocation", projectsThisMonth, clients);
 			}
 
 			var yearClients = months.Where(x => x is not null).SelectMany(x => x!.Clients)
