@@ -367,7 +367,7 @@ public static class ReportsExcelBuilder
 		var sheet = workbook.Worksheets.Add("Task details");
 		var headers = new[]
 		{
-			"Week", "Emp code", "Employee", "Designation", "Department", "Reporting manager", "Customer / Internal", "Project",
+			"Week", "Emp code", "Employee", "Designation", "Department", "Customer / Internal", "Reporting manager", "Project",
 			"User story", "Task", "Type", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun", "Total H", "Week status",
 		};
 		WriteHeader(sheet, 1, headers);
@@ -388,8 +388,8 @@ public static class ReportsExcelBuilder
 			sheet.Cell(row, 3).Value = line.EmployeeName;
 			sheet.Cell(row, 4).Value = line.Designation;
 			sheet.Cell(row, 5).Value = line.Department;
-			sheet.Cell(row, 6).Value = person?.ManagerName ?? "";
-			sheet.Cell(row, 7).Value = line.CustomerName;
+			sheet.Cell(row, 6).Value = line.CustomerName;
+			sheet.Cell(row, 7).Value = person?.ManagerName ?? "";
 			sheet.Cell(row, 8).Value = line.ProjectName;
 			sheet.Cell(row, 9).Value = line.UserStory;
 			sheet.Cell(row, 10).Value = line.Task;
