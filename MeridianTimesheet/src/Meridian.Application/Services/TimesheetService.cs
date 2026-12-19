@@ -97,7 +97,8 @@ public class TimesheetService(
 				w.TotalHours,
 				w.BillableHours,
 				w.PartialBillableHours,
-				record?.SubmittedAt
+				record?.SubmittedAt,
+				w.TotalHours - w.BillableHours - w.PartialBillableHours
 			);
 		});
 
@@ -109,9 +110,15 @@ public class TimesheetService(
 			.Where(r => !entryWeeks.Contains(r.WeekStartDate))
 			.Select(r => new WeekHistoryItemDto(r.WeekStartDate, r.Status.ToString(), 0m, 0m, 0m, r.SubmittedAt));
 
-		return fromEntries.Concat(fromRecordsOnly)
-			.OrderByDescending(w => w.WeekStartDate)
-			.ToList();
+		// ALL TIMESHEETS (Dec 2026): leave days per week, from the same day types the timesheet shows.
+		var result = new List<WeekHistoryItemDto>();
+		foreach (var item in fromEntries.Concat(fromRecordsOnly).OrderByDescending(w => w.WeekStartDate))
+		{
+			var days = await dayTypeResolutionService.ResolveWeekAsync(employee.EmployeeId, item.WeekStartDate, ct);
+			var leaveDays = days.Sum(d => d.DayType == "L" ? 1m : d.DayType == "LH" ? 0.5m : 0m);
+			result.Add(item with { LeaveDays = leaveDays });
+		}
+		return result;
 	}
 
 	public async Task<TimeEntryDto> AddEntryAsync(string employeeCode, DateOnly weekStartDate, CreateTimeEntryRequest request, CancellationToken ct = default)

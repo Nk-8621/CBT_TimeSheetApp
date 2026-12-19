@@ -41,5 +41,9 @@ public record WeekHistoryItemDto(
 	decimal TotalHours,
 	decimal BillableHours,
 	decimal PartialBillableHours,
-	DateTime? SubmittedAt
+	DateTime? SubmittedAt,
+	// ALL TIMESHEETS (Dec 2026): Non-billable hours, and leave days that week
+	// (full day 1, half day 0.5 - same sources as the timesheet).
+	decimal NonBillableHours = 0,
+	decimal LeaveDays = 0
 );
