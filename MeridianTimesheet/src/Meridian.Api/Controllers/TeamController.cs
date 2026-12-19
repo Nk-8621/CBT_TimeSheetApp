@@ -8,7 +8,7 @@ namespace Meridian.Api.Controllers
 	[ApiController]
 	[Route("api/team")]
 	[Authorize]
-	public class TeamController(ITeamService teamService, ICurrentUserService currentUser, IReportsService reportsService, IEmployeeService employeeService) : ControllerBase
+	public class TeamController(ITeamService teamService, ICurrentUserService currentUser, IReportsService reportsService, IEmployeeService employeeService, IResourceUtilisationService resourceUtilisationService) : ControllerBase
 	{
 		/// <summary>The calling manager's own direct reports.</summary>
 		[HttpGet("compliance")]
@@ -56,6 +56,29 @@ namespace Meridian.Api.Controllers
 			var weekLabel = $"{weekStart:dd MMM} – {weekStart.AddDays(6):dd MMM yyyy}";
 			var bytes = Meridian.Application.Services.ReportsExcelBuilder.BuildTeamCompliance(people, taskLines, weekLabel, me?.FullName ?? currentUser.EmployeeCode, DateTime.Now);
 			return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"Team-Compliance-{weekStart:dd-MMM-yyyy}.xlsx");
+		}
+
+		/// <summary>PEOPLE BY BILLING (Dec 2026): each person's allocation billing type for one
+		/// month (B / PB / NB / MX / OH / NA - same rule as Resource Utilisation), for the
+		/// caller's Team Compliance scope only: everyone for an admin, otherwise their
+		/// own direct reports. month is 1-12.</summary>
+		[HttpGet("billing-status")]
+		public async Task<IActionResult> GetBillingStatus([FromQuery] int year, [FromQuery] int month, CancellationToken ct)
+		{
+			if (currentUser.EmployeeCode is null) return Unauthorized();
+			if (month < 1 || month > 12) return BadRequest();
+
+			var report = await resourceUtilisationService.GetAsync(year, ct);
+			HashSet<string>? scope = null;
+			if (!currentUser.IsAdmin)
+				scope = (await employeeService.GetDirectReportsAsync(currentUser.EmployeeCode, ct))
+					.Select(e => e.EmployeeCode).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+			var result = report.Rows
+				.Where(r => scope is null || scope.Contains(r.EmployeeCode))
+				.Select(r => new { r.EmployeeCode, Status = r.Months[month - 1]?.Status })
+				.ToList();
+			return Ok(result);
 		}
 
 		/// <summary>CLIENT LOCATION (Dec 2026): how many people at a client location are in
