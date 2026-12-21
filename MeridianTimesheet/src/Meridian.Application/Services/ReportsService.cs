@@ -136,29 +136,53 @@ public class ReportsService(
 		IReadOnlyList<int> employeeIds, DateOnly weekFrom, DateOnly weekTo, int? departmentId, CancellationToken ct = default)
 	{
 		var deptById = (await masterDataRepository.GetDepartmentsAsync(ct)).ToDictionary(d => d.DepartmentId);
-		var employeeById = (await employeeRepository.GetAllAsync(ct)).ToDictionary(e => e.EmployeeId);
-		var loggedOrRecorded = (await timeEntryRepository.GetForEmployeesAsync(employeeIds, weekFrom, weekTo, ct))
-			.Select(e => (e.EmployeeId, e.WeekStartDate))
-			.Concat((await weekRecordRepository.GetForEmployeesAsync(employeeIds, weekFrom, weekTo, ct)).Select(w => (w.EmployeeId, w.WeekStartDate)))
-			.ToHashSet();
+		// REPORT NOT STARTED (Dec 2026): the same rule as the Department / Customer / Project views.
+		var notStarted = await FindNotStartedAsync(employeeIds, weekFrom, weekTo, departmentId, ct);
 
 		var lines = new List<ReportTaskLineDto>();
+		foreach (var (e, week) in notStarted)
+		{
+			var deptName = deptById.TryGetValue(e.DepartmentId, out var dept) ? dept.Name : "—";
+			lines.Add(new ReportTaskLineDto(week, e.EmployeeCode, e.FullName, e.Designation, deptName,
+				"—", "—", "—", "—", "—", "—", "—", new decimal[7], 0m, "Not Started"));
+		}
+		return lines.OrderBy(l => l.WeekStartDate).ThenBy(l => l.EmployeeName).ToList();
+	}
+
+	/// <summary>REPORT NOT STARTED (Dec 2026): each person-week of the report with nothing
+	/// logged - no hours that week and the week not submitted (Draft, or no record yet). Only
+	/// people who fill a timesheet (same rule as the My Timesheet menu), are active, aren't
+	/// at a client location, were already in the app that week, and match the department
+	/// filter. Used by Task details and by the Department / Customer / Project views.</summary>
+	private async Task<List<(Meridian.Domain.Entities.Employee Employee, DateOnly Week)>> FindNotStartedAsync(
+		IReadOnlyList<int> employeeIds, DateOnly weekFrom, DateOnly weekTo, int? departmentId, CancellationToken ct)
+	{
+		var employeeById = (await employeeRepository.GetAllAsync(ct)).ToDictionary(e => e.EmployeeId);
+		var withHours = (await timeEntryRepository.GetForEmployeesAsync(employeeIds, weekFrom, weekTo, ct))
+			.Where(e => e.TotalHours > 0)
+			.Select(e => (e.EmployeeId, e.WeekStartDate))
+			.ToHashSet();
+		// A week that was submitted or returned (even with 0 h) isn't "Not Started".
+		var submitted = (await weekRecordRepository.GetForEmployeesAsync(employeeIds, weekFrom, weekTo, ct))
+			.Where(w => w.Status != WeekStatus.Draft)
+			.Select(w => (w.EmployeeId, w.WeekStartDate))
+			.ToHashSet();
+
+		var result = new List<(Meridian.Domain.Entities.Employee Employee, DateOnly Week)>();
 		foreach (var id in employeeIds.Distinct())
 		{
 			if (!employeeById.TryGetValue(id, out var e) || !e.IsActive || e.IsAtClientLocation) continue;
 			if (departmentId is int d && e.DepartmentId != d) continue;
 			if (!AccessControlService.RequiresTimesheet(e)) continue; // same rule as the My Timesheet menu
-			var deptName = deptById.TryGetValue(e.DepartmentId, out var dept) ? dept.Name : "—";
 
 			for (var week = weekFrom; week <= weekTo; week = week.AddDays(7))
 			{
 				if (DateOnly.FromDateTime(e.CreatedAt) > week.AddDays(6)) continue; // not in the app yet that week
-				if (loggedOrRecorded.Contains((id, week))) continue;
-				lines.Add(new ReportTaskLineDto(week, e.EmployeeCode, e.FullName, e.Designation, deptName,
-					"—", "—", "—", "—", "—", "—", "—", new decimal[7], 0m, "Not Started"));
+				if (withHours.Contains((id, week)) || submitted.Contains((id, week))) continue;
+				result.Add((e, week));
 			}
 		}
-		return lines.OrderBy(l => l.WeekStartDate).ThenBy(l => l.EmployeeName).ToList();
+		return result;
 	}
 
 	private record Contribution(int DeptId, int AccountId, int ProjectId, int ModuleId, int TaskId, int EmployeeId, string Classification, decimal Hours);
@@ -272,6 +296,33 @@ public class ReportsService(
 			}
 		}
 
+		// REPORT NOT STARTED (Dec 2026): people with nothing logged for a week are shown with
+		// 0 h under their department and under every project they're allocated to that runs
+		// that week (and its customer) - not when the report is filtered to Approved only.
+		// Kept apart from `contributions`, so hours, KPI cards, Resource-wise and Task-wise
+		// are unchanged.
+		var notStartedContributions = new List<Contribution>();
+		var notStartedIds = new HashSet<int>();
+		if (approvalStatus != "ok")
+		{
+			var projectsByEmployee = (await masterDataRepository.GetProjectsWithAllocationsAsync(ct))
+				.SelectMany(p => p.EmployeeAllocations.Select(a => (a.EmployeeId, Project: p)))
+				.ToLookup(x => x.EmployeeId, x => x.Project);
+			foreach (var (notStartedEmployee, week) in await FindNotStartedAsync(employeeIds, weekFrom, weekTo, departmentId, ct))
+			{
+				notStartedIds.Add(notStartedEmployee.EmployeeId);
+				var weekEnd = week.AddDays(6);
+				var running = projectsByEmployee[notStartedEmployee.EmployeeId]
+					.Where(p => (p.StartDate is not DateOnly ps || ps <= weekEnd) && (p.EndDate is not DateOnly pe || pe >= week))
+					.ToList();
+				// No running allocation: shown under the department only (AccountId / ProjectId 0).
+				if (running.Count == 0)
+					notStartedContributions.Add(new Contribution(notStartedEmployee.DepartmentId, 0, 0, 0, 0, notStartedEmployee.EmployeeId, "", 0m));
+				foreach (var p in running)
+					notStartedContributions.Add(new Contribution(notStartedEmployee.DepartmentId, p.AccountId, p.ProjectId, 0, 0, notStartedEmployee.EmployeeId, "", 0m));
+			}
+		}
+
 		// How an employee is labelled - used by the Resource-wise list and by
 		// the employee rows shown when a Department / Customer / Project row is expanded.
 		(string Label, string Sub) ResourceLabel(int id)
@@ -296,23 +347,27 @@ public class ReportsService(
 						? BuildRollup(g.GroupBy(x => x.EmployeeId), ResourceLabel, employeeLevel: true)
 						: null;
 					var employeeCode = employeeLevel && employeeById.TryGetValue(g.Key, out var who) ? who.EmployeeCode : null;
-					return new ReportRollupRowDto(label, sub, total, billable, partialBillable, nonBillable, resources, resourceRows, employeeCode);
+					// REPORT NOT STARTED (Dec 2026): 0 h here and Not Started in a week of the report.
+					var notStarted = employeeLevel && total == 0 && notStartedIds.Contains(g.Key);
+					var notStartedCount = resourceRows?.Count(r => r.NotStarted) ?? 0;
+					return new ReportRollupRowDto(label, sub, total, billable, partialBillable, nonBillable, resources, resourceRows, employeeCode,
+						notStarted, notStartedCount);
 				})
 				.OrderByDescending(r => r.TotalHours)
 				.ToList();
 		}
 
-		var deptWise = BuildRollup(contributions.GroupBy(c => c.DeptId), id =>
+		var deptWise = BuildRollup(contributions.Concat(notStartedContributions).GroupBy(c => c.DeptId), id =>
 			deptById.TryGetValue(id, out var d) ? (d.Name, d.Code) : ("—", "—"), includeResources: true);
 
-		var accWise = BuildRollup(contributions.GroupBy(c => c.AccountId), id =>
+		var accWise = BuildRollup(contributions.Concat(notStartedContributions.Where(c => c.AccountId != 0)).GroupBy(c => c.AccountId), id =>
 		{
 			if (!accountById.TryGetValue(id, out var a)) return ("—", "—");
 			var deptName = deptById.TryGetValue(a.DepartmentId, out var d) ? d.Name : "—";
 			return (a.Name, $"{a.AccountType} · {deptName}");
 		}, includeResources: true);
 
-		var projWise = BuildRollup(contributions.GroupBy(c => c.ProjectId), id =>
+		var projWise = BuildRollup(contributions.Concat(notStartedContributions.Where(c => c.ProjectId != 0)).GroupBy(c => c.ProjectId), id =>
 		{
 			if (!projectById.TryGetValue(id, out var p)) return ("—", "—");
 			var accName = accountById.TryGetValue(p.AccountId, out var a) ? a.Name : "—";

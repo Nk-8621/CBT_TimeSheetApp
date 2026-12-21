@@ -49,7 +49,12 @@ public record ReportRollupRowDto(
 	// tabs only; null elsewhere.
 	IReadOnlyList<ReportRollupRowDto>? Resources = null,
 	// REPORT LEAVES (Dec 2026): set on the employee rows only, to match their leave days.
-	string? EmployeeCode = null
+	string? EmployeeCode = null,
+	// REPORT NOT STARTED (Dec 2026): on an employee row - nothing logged (Not Started), shown
+	// with 0 h under their department and allocated projects / customers. On a group row -
+	// how many of its people are Not Started.
+	bool NotStarted = false,
+	int NotStartedCount = 0
 );
 
 /// <summary>The full Reports screen payload — top KPIs plus all five rollup
