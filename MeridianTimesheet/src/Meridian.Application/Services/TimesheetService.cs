@@ -121,6 +121,33 @@ public class TimesheetService(
 		return result;
 	}
 
+	/// <summary>MY TIMESHEET DOWNLOAD (Dec 2026): this employee's week as an Excel file -
+	/// Client | Project | Task name | Billable type | Mon..Sun. Lines are grouped by project +
+	/// user story in the order they were added, the same way the My Timesheet grid groups them.
+	/// Task name: the task typed under a user story, or the Task for older lines.</summary>
+	public async Task<byte[]> ExportWeekAsync(string employeeCode, DateOnly weekStartDate, CancellationToken ct = default)
+	{
+		var employee = await RequireEmployeeAsync(employeeCode, ct);
+		var entries = await timeEntryRepository.GetForWeekAsync(employee.EmployeeId, weekStartDate, ct);
+		var weekRecord = await weekRecordRepository.GetAsync(employee.EmployeeId, weekStartDate, ct);
+		var accountNames = (await masterDataRepository.GetAccountsAsync(ct)).ToDictionary(a => a.AccountId, a => a.Name);
+
+		var lines = entries
+			.OrderBy(e => e.TimeEntryId)
+			.GroupBy(e => (e.ProjectId, e.UserStoryId))
+			.SelectMany(g => g)
+			.Select(e => new TimesheetWeekExcelBuilder.Line(
+				e.Project is not null && accountNames.TryGetValue(e.Project.AccountId, out var client) ? client : "",
+				e.Project?.Name ?? "",
+				e.UserStoryId is not null ? (e.Note ?? "").Trim() : e.Task?.Name ?? "",
+				TimesheetWeekExcelBuilder.BillableTypeLabel(e.Classification),
+				e.HoursByDay))
+			.ToList();
+
+		var status = (weekRecord?.Status ?? WeekStatus.Draft).ToString();
+		return TimesheetWeekExcelBuilder.Build(employee.EmployeeCode, weekStartDate, TimesheetWeekExcelBuilder.StatusLabel(status), lines);
+	}
+
 	public async Task<TimeEntryDto> AddEntryAsync(string employeeCode, DateOnly weekStartDate, CreateTimeEntryRequest request, CancellationToken ct = default)
 	{
 		var employee = await RequireEmployeeAsync(employeeCode, ct);

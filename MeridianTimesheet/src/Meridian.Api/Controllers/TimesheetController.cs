@@ -81,4 +81,13 @@ public class TimesheetController(ITimesheetService timesheetService, ICurrentUse
 		var count = await timesheetService.CopyLastWeekAsync(employeeCode, weekStart, ct);
 		return Ok(new { linesAdded = count });
 	}
+
+	/// <summary>MY TIMESHEET DOWNLOAD (Dec 2026): the week as an Excel file - your own, or anyone's for an admin.</summary>
+	[HttpGet("{employeeCode}/{weekStart}/export")]
+	public async Task<IActionResult> ExportWeek(string employeeCode, DateOnly weekStart, CancellationToken ct)
+	{
+		if (EnsureSelfOrAdmin(employeeCode) is IActionResult denied) return denied;
+		var bytes = await timesheetService.ExportWeekAsync(employeeCode, weekStart, ct);
+		return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"Timesheet_{employeeCode.Trim().ToUpperInvariant()}_{weekStart:yyyy-MM-dd}.xlsx");
+	}
 }

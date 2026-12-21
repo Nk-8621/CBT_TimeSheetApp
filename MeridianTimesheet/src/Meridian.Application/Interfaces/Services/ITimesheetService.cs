@@ -34,5 +34,9 @@ public interface ITimesheetService
 	/// <summary>Copies last week's distinct (module, task) lines forward with hours
 	/// blanked out. Returns how many new lines were added (duplicates are skipped).</summary>
 	Task<int> CopyLastWeekAsync(string employeeCode, DateOnly weekStartDate, CancellationToken ct = default);
+
+	/// <summary>MY TIMESHEET DOWNLOAD (Dec 2026): the week as an Excel file -
+	/// Client | Project | Task name | Billable type | Mon..Sun.</summary>
+	Task<byte[]> ExportWeekAsync(string employeeCode, DateOnly weekStartDate, CancellationToken ct = default);
 }
 
