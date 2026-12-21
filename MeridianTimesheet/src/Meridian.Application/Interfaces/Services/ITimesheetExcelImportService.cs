@@ -12,7 +12,8 @@ namespace Meridian.Application.Interfaces.Services
 		Task<ExcelImportResult> ImportWeekAsync(string employeeCode, DateOnly weekStartDate, Stream excelFileStream, CancellationToken ct = default);
 
 		/// <summary>Builds the blank .xlsx template employees fill in and upload via ImportWeekAsync — same column layout that method reads.</summary>
-		Task<byte[]> GenerateTemplateAsync(CancellationToken ct = default);
+		/// TEMPLATE (Dec 2026): per employee - the Project list holds only their assigned projects.
+		Task<byte[]> GenerateTemplateAsync(string employeeCode, CancellationToken ct = default);
 
 	}
 }

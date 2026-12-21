@@ -19,7 +19,9 @@ public class TimesheetImportController(ITimesheetExcelImportService importServic
 	[HttpGet("template")]
 	public async Task<IActionResult> DownloadTemplate(CancellationToken ct)
 	{
-		var bytes = await importService.GenerateTemplateAsync(ct);
+		// TEMPLATE (Dec 2026): built for the person downloading it (their projects only).
+		if (currentUser.EmployeeCode is null) return Unauthorized();
+		var bytes = await importService.GenerateTemplateAsync(currentUser.EmployeeCode, ct);
 		return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Meridian_Timesheet_Import_Template.xlsx");
 	}
 
