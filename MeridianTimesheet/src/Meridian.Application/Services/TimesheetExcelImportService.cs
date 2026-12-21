@@ -58,7 +58,7 @@ public class TimesheetExcelImportService(
 		foreach (var entry in weekEntries)
 			for (var i = 0; i < 7; i++) dayTotals[i] += entry.HoursByDay[i];
 
-		using var workbook = new XLWorkbook(excelFileStream);
+		using var workbook = OpenWorkbook(excelFileStream);
 		var worksheet = workbook.Worksheet(1);
 
 		var headerRow = worksheet.RowsUsed()
@@ -88,6 +88,22 @@ public class TimesheetExcelImportService(
 			if (taskName.Length == 0) { errors.Add((rowNumber, $"Row {rowNumber}: enter the Task name.")); continue; }
 			if (hourError is not null) { errors.Add((rowNumber, hourError)); continue; }
 			if (hoursByDay!.Sum() == 0) { errors.Add((rowNumber, $"Row {rowNumber}: enter hours for at least one day.")); continue; }
+
+			// PROJECT DATES (Dec 2026): hours on a day outside the project's own start / end date -
+			// the whole row is skipped. Checked here, before anything is saved, so no user story
+			// is created or changed for it.
+			var outsideDay = Enumerable.Range(0, 7)
+				.Where(i => hoursByDay![i] > 0)
+				.Select(i => (DateOnly?)weekStartDate.AddDays(i))
+				.FirstOrDefault(d => (project.StartDate is DateOnly ps && d < ps) || (project.EndDate is DateOnly pe && d > pe));
+			if (outsideDay is DateOnly day)
+			{
+				var limit = project.EndDate is DateOnly projectEnd && day > projectEnd
+					? $"only till {projectEnd:dd MMM yyyy}"
+					: $"only from {project.StartDate!.Value:dd MMM yyyy}";
+				errors.Add((rowNumber, $"Row {rowNumber}: not imported - \"{project.Name}\" is assigned to you {limit} ({day:ddd d MMM} has hours). Please contact your admin."));
+				continue;
+			}
 
 			var taskKey = $"{project.ProjectId}|{storyName}|{taskName}";
 			if (firstRowOfTask.TryGetValue(taskKey, out var firstRow))
@@ -222,6 +238,20 @@ public class TimesheetExcelImportService(
 			leftOutHours += wanted;
 		}
 		return (hours, leftOut, leftOutHours);
+	}
+
+	/// <summary>UNREADABLE FILE (Dec 2026): a damaged, password-protected or non-.xlsx file
+	/// gets a clear message instead of "An unexpected error occurred".</summary>
+	private static XLWorkbook OpenWorkbook(Stream excelFileStream)
+	{
+		try
+		{
+			return new XLWorkbook(excelFileStream);
+		}
+		catch (Exception ex) when (ex is not OperationCanceledException)
+		{
+			throw new BusinessRuleException("This file couldn't be read. Please download the template again, fill it in, and save it as an Excel (.xlsx) file without a password.");
+		}
 	}
 
 	private static UserStoryDto? FindStory(List<UserStoryDto> stories, int projectId, string storyName) =>

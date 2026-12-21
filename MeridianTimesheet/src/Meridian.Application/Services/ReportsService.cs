@@ -10,7 +10,9 @@ public class ReportsService(
 	IMasterDataRepository masterDataRepository,
 	IWeekRecordRepository weekRecordRepository,
 	IEmployeeRepository employeeRepository,
-	IUserStoryRepository userStoryRepository) : IReportsService
+	IUserStoryRepository userStoryRepository,
+	// HOURS LOGGED CARD (Dec 2026): each day's capacity, the same as on My Timesheet.
+	IDayTypeResolutionService dayTypeResolutionService) : IReportsService
 {
 	// Matches the original wireframe's STATSETS exactly.
 	private static readonly Dictionary<string, WeekStatus[]> StatusSets = new()
@@ -408,13 +410,37 @@ public class ReportsService(
 			expectedIds.Add(id);
 		}
 
+		// HOURS LOGGED CARD (Dec 2026): available hours between the report's dates for everyone
+		// in scope who fills a timesheet (same rule as the My Timesheet menu): each day's
+		// capacity as on My Timesheet - holidays, W-OFFs and leave count 0, half-day leave 4 h.
+		// Days before the person was added to the app don't count.
+		var rangeStart = fromDate ?? weekFrom;
+		var rangeEnd = toDate ?? weekTo.AddDays(6);
+		var totalAvailableHours = 0m;
+		foreach (var availableId in employeeIds.Distinct())
+		{
+			if (!employeeById.TryGetValue(availableId, out var person) || !person.IsActive || person.IsAtClientLocation) continue;
+			if (departmentId is int availableDept && person.DepartmentId != availableDept) continue;
+			if (!AccessControlService.RequiresTimesheet(person)) continue;
+			var addedOn = DateOnly.FromDateTime(person.CreatedAt);
+			foreach (var availableWeek in weeksInRange)
+			{
+				if (addedOn > availableWeek.AddDays(6)) continue;
+				var days = await dayTypeResolutionService.ResolveWeekAsync(availableId, availableWeek, ct);
+				totalAvailableHours += days
+					.Where(d => d.Date >= rangeStart && d.Date <= rangeEnd && d.Date >= addedOn)
+					.Sum(d => d.CapacityHours);
+			}
+		}
+
 		return new ReportsSummaryDto(
 			totalHours, totalBillable, totalPartialBillable, totalNonBillable,
 			reportingIds.Count,
 			contributions.Select(c => c.ProjectId).Distinct().Count(),
 			contributions.Count,
 			deptWise, accWise, projWise, resWise, taskWise,
-			expectedIds.Count
+			expectedIds.Count,
+			totalAvailableHours
 		);
 	}
 }

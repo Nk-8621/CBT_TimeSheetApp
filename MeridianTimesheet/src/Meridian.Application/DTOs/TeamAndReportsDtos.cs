@@ -97,5 +97,9 @@ public record ReportsSummaryDto(
 	IReadOnlyList<ReportRollupRowDto> TaskWise,
 	// RESOURCES CARD (Dec 2026): everyone expected to log in this period (same people
 	// and department filter as the report) - the card shows ResourcesReporting / TotalResources.
-	int TotalResources = 0
+	int TotalResources = 0,
+	// HOURS LOGGED CARD (Dec 2026): available hours between the report's dates for the people
+	// who fill a timesheet - working days x 8 h, less holidays, W-OFFs and leave (half day 4 h),
+	// the same as "x / 32 h" on My Timesheet. The card shows ActualHours / TotalAvailableHours.
+	decimal TotalAvailableHours = 0
 );
