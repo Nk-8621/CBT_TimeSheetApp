@@ -131,6 +131,9 @@ public class TimesheetService(
 		var entries = await timeEntryRepository.GetForWeekAsync(employee.EmployeeId, weekStartDate, ct);
 		var weekRecord = await weekRecordRepository.GetAsync(employee.EmployeeId, weekStartDate, ct);
 		var accountNames = (await masterDataRepository.GetAccountsAsync(ct)).ToDictionary(a => a.AccountId, a => a.Name);
+		// Shown above the table: the direct manager (blank if none) and the home department.
+		var manager = employee.ManagerEmployeeId is int managerId ? await employeeRepository.GetByIdAsync(managerId, ct) : null;
+		var department = await masterDataRepository.GetDepartmentByIdAsync(employee.DepartmentId, ct);
 
 		var lines = entries
 			.OrderBy(e => e.TimeEntryId)
@@ -145,7 +148,8 @@ public class TimesheetService(
 			.ToList();
 
 		var status = (weekRecord?.Status ?? WeekStatus.Draft).ToString();
-		return TimesheetWeekExcelBuilder.Build(employee.EmployeeCode, weekStartDate, TimesheetWeekExcelBuilder.StatusLabel(status), lines);
+		return TimesheetWeekExcelBuilder.Build(employee.EmployeeCode, employee.FullName, manager?.FullName ?? "", department?.Name ?? "",
+			weekStartDate, TimesheetWeekExcelBuilder.StatusLabel(status), lines);
 	}
 
 	public async Task<TimeEntryDto> AddEntryAsync(string employeeCode, DateOnly weekStartDate, CreateTimeEntryRequest request, CancellationToken ct = default)

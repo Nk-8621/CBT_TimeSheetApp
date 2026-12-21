@@ -4,7 +4,7 @@ namespace Meridian.Application.Services;
 
 /// <summary>
 /// MY TIMESHEET DOWNLOAD (Dec 2026): builds one employee's week as an Excel file -
-/// a title row, the week's status, then one row per task line:
+/// a title row, Employee / Reporting manager / Department / Status, then one row per task line:
 /// Client | Project | Task name | Billable type | Mon .. Sun (hours per day).
 /// </summary>
 public static class TimesheetWeekExcelBuilder
@@ -12,12 +12,14 @@ public static class TimesheetWeekExcelBuilder
 	private static readonly XLColor HeaderFill = XLColor.FromArgb(0xE8, 0xEE, 0xF4);
 	private static readonly XLColor LabelGrey = XLColor.FromHtml("#4A5563");
 
-	private const string HoursFormat = "0.##";
+	// "General": whole hours show as 4, half hours as 4.5 (no trailing "4.").
+	private const string HoursFormat = "General";
 
 	/// <summary>One task line of the week. HoursByDay is Monday..Sunday.</summary>
 	public record Line(string Client, string Project, string TaskName, string BillableType, decimal[] HoursByDay);
 
-	public static byte[] Build(string employeeCode, DateOnly weekStart, string statusLabel, IReadOnlyList<Line> lines)
+	public static byte[] Build(string employeeCode, string employeeName, string managerName, string departmentName,
+		DateOnly weekStart, string statusLabel, IReadOnlyList<Line> lines)
 	{
 		using var workbook = new XLWorkbook();
 		var sheet = workbook.Worksheets.Add("Timesheet");
@@ -27,12 +29,27 @@ public static class TimesheetWeekExcelBuilder
 		sheet.Cell(1, 1).Style.Font.Bold = true;
 		sheet.Cell(1, 1).Style.Font.FontSize = 13;
 
-		sheet.Cell(2, 1).Value = $"Status: {statusLabel}";
-		sheet.Cell(2, 1).Style.Font.Italic = true;
-		sheet.Cell(2, 1).Style.Font.FontSize = 10;
-		sheet.Cell(2, 1).Style.Font.FontColor = LabelGrey;
+		// Label in column A, value in column B.
+		var details = new (string Label, string Value)[]
+		{
+			("Employee", $"{employeeName} ({employeeCode})"),
+			("Reporting manager", managerName),
+			("Department", departmentName),
+			("Status", statusLabel),
+		};
+		for (var i = 0; i < details.Length; i++)
+		{
+			var label = sheet.Cell(2 + i, 1);
+			label.Value = details[i].Label;
+			label.Style.Font.Bold = true;
+			label.Style.Font.FontSize = 10;
+			label.Style.Font.FontColor = LabelGrey;
+			var value = sheet.Cell(2 + i, 2);
+			value.Value = details[i].Value;
+			value.Style.Font.FontSize = 10;
+		}
 
-		const int headerRow = 4;
+		const int headerRow = 7;
 		var headers = new List<string> { "Client", "Project", "Task name", "Billable type" };
 		for (var i = 0; i < 7; i++)
 			headers.Add(weekStart.AddDays(i).ToString("ddd dd-MMM"));
