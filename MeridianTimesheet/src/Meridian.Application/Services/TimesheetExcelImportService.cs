@@ -14,17 +14,26 @@ public class TimesheetExcelImportService(
 {
 	// Template / import layout: see GenerateTemplateAsync and ImportWeekAsync below.
 
-	/// <summary>IMPORT (Dec 2026): reads the template above. For each row: the Project must be
+	/// <summary>IMPORT (Dec 2026): reads the template below. For each row: the Project must be
 	/// one of the employee's assigned projects; the billable type always comes from that
 	/// allocation (column D is only for the employee's information). The User story is
-	/// matched by name (ignoring case) among the employee's stories on that project - the
-	/// task goes under it, and no duplicate is created. A new name creates a new story for
-	/// this week. A matched story whose dates don't cover the hours is widened to cover them.
-	/// Each row then becomes a task line under the story, the same as adding one on screen.</summary>
+	/// matched by name (ignoring case) among the employee's stories on that project - no
+	/// duplicate story is created. A new name creates a new story for this week. A matched
+	/// story whose dates don't cover the hours (or that was closed) is widened / reopened.
+	/// RE-UPLOAD (Dec 2026): a task already in this week under the same story (same task
+	/// name, ignoring case) gets its hours replaced with the file's hours; a new task is
+	/// added, the same as adding one on screen. Nothing is ever deleted - lines that aren't
+	/// in the file stay as they are. Updates run before new lines (lines losing hours
+	/// first), so moving hours from one task to another isn't blocked by the day limit.
+	/// The same task twice in one file: the second row is skipped.
+	/// DAY CHECK (Dec 2026): a day that breaks a rule of the screen (holiday / W-OFF /
+	/// leave, more than 8 h on the task, or more than the day has left) is left out whole -
+	/// the row's other days are still saved, and the result lists the days left out.</summary>
 	public async Task<ExcelImportResult> ImportWeekAsync(string employeeCode, DateOnly weekStartDate, Stream excelFileStream, CancellationToken ct = default)
 	{
-		var errors = new List<string>();
-		var imported = 0;
+		var errors = new List<(int Row, string Message)>();
+		var added = 0;
+		var updated = 0;
 
 		var employee = await employeeRepository.GetByCodeAsync(employeeCode, ct)
 			?? throw new EntityNotFoundException("Employee", employeeCode);
@@ -40,6 +49,14 @@ public class TimesheetExcelImportService(
 			projectByLabel.TryAdd($"{a.Project.Name} ({a.Project.Code})", a.Project);
 		}
 		var stories = (await userStoryService.GetForEmployeeAsync(employeeCode, ct)).ToList();
+		// RE-UPLOAD (Dec 2026): the task lines already in this week, matched by story + task name.
+		var week = await timesheetService.GetWeekAsync(employeeCode, weekStartDate, ct);
+		var weekEntries = week.Entries;
+		// DAY CHECK (Dec 2026): each day's type / capacity and the hours already logged on it.
+		var dayTypes = week.DayTypes;
+		var dayTotals = new decimal[7];
+		foreach (var entry in weekEntries)
+			for (var i = 0; i < 7; i++) dayTotals[i] += entry.HoursByDay[i];
 
 		using var workbook = new XLWorkbook(excelFileStream);
 		var worksheet = workbook.Worksheet(1);
@@ -50,7 +67,10 @@ public class TimesheetExcelImportService(
 		if (headerRow is null)
 			return new ExcelImportResult(0, ["This isn't the current template - download the template again and fill that in (the header row must start with Project, User story)."]);
 
-		var weekEnd = weekStartDate.AddDays(6);
+		// Read and check every row first; nothing is saved in this step.
+		var updates = new List<(int Row, TimeEntryDto Entry, int StoryId, string TaskName, decimal[] Hours)>();
+		var additions = new List<(int Row, Meridian.Domain.Entities.Project Project, string StoryName, string TaskName, decimal[] Hours)>();
+		var firstRowOfTask = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 		foreach (var row in worksheet.RowsUsed().Where(r => r.RowNumber() > headerRow.RowNumber()))
 		{
 			var rowNumber = row.RowNumber();
@@ -63,48 +83,163 @@ public class TimesheetExcelImportService(
 			if (projectLabel.Length == 0 && storyName.Length == 0 && taskName.Length == 0 && (hoursByDay?.Sum() ?? 0) == 0) continue;
 
 			if (!projectByLabel.TryGetValue(projectLabel, out var project))
-			{ errors.Add($"Row {rowNumber}: project '{projectLabel}' is not one of your assigned projects - pick it from the list."); continue; }
-			if (storyName.Length == 0) { errors.Add($"Row {rowNumber}: enter the User story name."); continue; }
-			if (taskName.Length == 0) { errors.Add($"Row {rowNumber}: enter the Task name."); continue; }
-			if (hourError is not null) { errors.Add(hourError); continue; }
-			if (hoursByDay!.Sum() == 0) { errors.Add($"Row {rowNumber}: enter hours for at least one day."); continue; }
+			{ errors.Add((rowNumber, $"Row {rowNumber}: project '{projectLabel}' is not one of your assigned projects - pick it from the list.")); continue; }
+			if (storyName.Length == 0) { errors.Add((rowNumber, $"Row {rowNumber}: enter the User story name.")); continue; }
+			if (taskName.Length == 0) { errors.Add((rowNumber, $"Row {rowNumber}: enter the Task name.")); continue; }
+			if (hourError is not null) { errors.Add((rowNumber, hourError)); continue; }
+			if (hoursByDay!.Sum() == 0) { errors.Add((rowNumber, $"Row {rowNumber}: enter hours for at least one day.")); continue; }
 
+			var taskKey = $"{project.ProjectId}|{storyName}|{taskName}";
+			if (firstRowOfTask.TryGetValue(taskKey, out var firstRow))
+			{ errors.Add((rowNumber, $"Row {rowNumber}: '{taskName}' under '{storyName}' is already in this file (row {firstRow}) - not imported twice.")); continue; }
+			firstRowOfTask[taskKey] = rowNumber;
+
+			// Already in this week (same story, same task name)? Then its hours are updated.
+			var story = FindStory(stories, project.ProjectId, storyName);
+			var existing = story is null ? null : weekEntries
+				.Where(e => e.UserStoryId == story.Id && string.Equals((e.Note ?? "").Trim(), taskName, StringComparison.OrdinalIgnoreCase))
+				.OrderBy(e => e.Id)
+				.FirstOrDefault();
+			if (existing is not null) updates.Add((rowNumber, existing, story!.Id, taskName, hoursByDay));
+			else additions.Add((rowNumber, project, storyName, taskName, hoursByDay));
+		}
+
+		// 1) Lines already in the week: hours replaced with the file's hours. Lines losing
+		// hours go first, so the hours they free up can be used by the others.
+		foreach (var u in updates.OrderBy(u => u.Hours.Sum() - u.Entry.HoursByDay.Sum()).ThenBy(u => u.Row))
+		{
 			try
 			{
-				// Days that have hours - the story must cover them.
-				var firstDay = weekStartDate.AddDays(Array.FindIndex(hoursByDay, h => h > 0));
-				var lastDay = weekStartDate.AddDays(Array.FindLastIndex(hoursByDay, h => h > 0));
-
-				var story = stories.FirstOrDefault(st => st.ProjectId == project.ProjectId && string.Equals(st.Name.Trim(), storyName, StringComparison.OrdinalIgnoreCase));
-				if (story is null)
+				var oldHours = u.Entry.HoursByDay;
+				var (hours, leftOut, leftOutHours) = FitToDays(u.Hours, oldHours, dayTotals, dayTypes);
+				if (hours.SequenceEqual(oldHours))
 				{
-					// New story for this week, kept inside the project's own dates.
-					var start = project.StartDate is DateOnly ps && ps > weekStartDate ? ps : weekStartDate;
-					var end = project.EndDate is DateOnly pe && pe < weekEnd ? pe : weekEnd;
-					story = await userStoryService.CreateAsync(employeeCode, new CreateUserStoryRequest(storyName, project.ProjectId, start, end), ct);
-					stories.Add(story);
-				}
-				else if (!story.IsActive || story.StartDate > firstDay || story.EndDate < lastDay)
-				{
-					// Existing story that doesn't cover these days (or was closed): widen it.
-					var start = story.StartDate < firstDay ? story.StartDate : firstDay;
-					var end = story.EndDate > lastDay ? story.EndDate : lastDay;
-					var updated = await userStoryService.UpdateAsync(employeeCode, story.Id, new UpdateUserStoryRequest(story.Name, start, end), ct);
-					stories[stories.IndexOf(story)] = updated;
-					story = updated;
+					// Nothing to change: the same hours, or every changed day was left out.
+					if (leftOut.Count == 0) updated++;
+					else errors.Add((u.Row, $"Row {u.Row}: not updated - {string.Join("; ", leftOut)}."));
+					continue;
 				}
 
-				// Same path as adding a task under a story on screen - every rule applies.
-				await timesheetService.AddStoryTaskAsync(employeeCode, weekStartDate, new CreateStoryTaskRequest(story.Id, taskName, hoursByDay), ct);
-				imported++;
+				var story = stories.First(st => st.Id == u.StoryId);
+				if (hours.Any(h => h > 0))
+					await EnsureStoryCoversAsync(employeeCode, story, hours, weekStartDate, stories, ct);
+				// Same path as changing hours on screen - every rule applies.
+				await timesheetService.UpdateEntryAsync(u.Entry.Id,
+					new UpdateTimeEntryRequest(null, null, null, null, null, null, hours), ct);
+				for (var i = 0; i < 7; i++) dayTotals[i] += hours[i] - oldHours[i];
+				updated++;
+				if (leftOut.Count > 0)
+					errors.Add((u.Row, $"Row {u.Row}: updated without {string.Join("; ", leftOut)} - {leftOutHours:0.##} h not imported."));
 			}
 			catch (Exception ex) when (ex is not OperationCanceledException)
 			{
-				errors.Add($"Row {rowNumber}: {ex.Message}");
+				errors.Add((u.Row, $"Row {u.Row}: {ex.Message}"));
 			}
 		}
 
-		return new ExcelImportResult(imported, errors);
+		// 2) New task lines.
+		var weekEnd = weekStartDate.AddDays(6);
+		foreach (var a in additions.OrderBy(a => a.Row))
+		{
+			try
+			{
+				var (hours, leftOut, leftOutHours) = FitToDays(a.Hours, new decimal[7], dayTotals, dayTypes);
+				if (hours.Sum() == 0)
+				{
+					errors.Add((a.Row, $"Row {a.Row}: not imported - {string.Join("; ", leftOut)}."));
+					continue;
+				}
+
+				var story = FindStory(stories, a.Project.ProjectId, a.StoryName);
+				if (story is null)
+				{
+					// New story for this week, kept inside the project's own dates.
+					var start = a.Project.StartDate is DateOnly ps && ps > weekStartDate ? ps : weekStartDate;
+					var end = a.Project.EndDate is DateOnly pe && pe < weekEnd ? pe : weekEnd;
+					story = await userStoryService.CreateAsync(employeeCode, new CreateUserStoryRequest(a.StoryName, a.Project.ProjectId, start, end), ct);
+					stories.Add(story);
+				}
+				else
+				{
+					story = await EnsureStoryCoversAsync(employeeCode, story, hours, weekStartDate, stories, ct);
+				}
+
+				// Same path as adding a task under a story on screen - every rule applies.
+				await timesheetService.AddStoryTaskAsync(employeeCode, weekStartDate, new CreateStoryTaskRequest(story.Id, a.TaskName, hours), ct);
+				for (var i = 0; i < 7; i++) dayTotals[i] += hours[i];
+				added++;
+				if (leftOut.Count > 0)
+					errors.Add((a.Row, $"Row {a.Row}: imported without {string.Join("; ", leftOut)} - {leftOutHours:0.##} h not imported."));
+			}
+			catch (Exception ex) when (ex is not OperationCanceledException)
+			{
+				errors.Add((a.Row, $"Row {a.Row}: {ex.Message}"));
+			}
+		}
+
+		return new ExcelImportResult(added, errors.OrderBy(e => e.Row).Select(e => e.Message).ToList(), updated);
+	}
+
+	/// <summary>DAY CHECK (Dec 2026): the hours to save for one row. A day the file changes
+	/// is left out whole (never cut down) when it breaks a rule of the screen: a holiday /
+	/// W-OFF / leave day (0 h), more than 8 h on one task, or more than the day has left.
+	/// Lowering a day's hours is always allowed. oldHours: the line's current hours (an
+	/// update) or zeros (a new line); a left-out day of an update keeps its current hours.
+	/// dayTotals: hours already logged on each day across all lines.</summary>
+	private static (decimal[] Hours, List<string> LeftOut, decimal LeftOutHours) FitToDays(
+		decimal[] fileHours, decimal[] oldHours, decimal[] dayTotals, IReadOnlyList<DayTypeDto> dayTypes)
+	{
+		var hours = (decimal[])oldHours.Clone();
+		var leftOut = new List<string>();
+		var leftOutHours = 0m;
+		for (var i = 0; i < 7; i++)
+		{
+			var wanted = fileHours[i];
+			if (wanted == oldHours[i]) continue;
+
+			string? reason = null;
+			if (wanted > oldHours[i] && i < dayTypes.Count)
+			{
+				var day = dayTypes[i];
+				var capacity = day.CapacityHours;
+				var otherLines = dayTotals[i] - oldHours[i];
+				if (capacity == 0)
+					reason = day.DayType switch { "H" => "holiday", "O" => "W-OFF", "L" => "leave", _ => "no hours allowed" };
+				else if (wanted > TimeEntryRules.MaxHoursPerLinePerDay)
+					reason = $"more than {TimeEntryRules.MaxHoursPerLinePerDay:0.##} h on one task";
+				else if (otherLines + wanted > capacity)
+				{
+					var left = Math.Max(0m, capacity - otherLines);
+					reason = left == 0
+						? $"already full, {capacity:0.##} h"
+						: $"only {left:0.##} h left, a day can hold at most {capacity:0.##} h";
+				}
+			}
+
+			if (reason is null) { hours[i] = wanted; continue; }
+			var label = i < dayTypes.Count ? dayTypes[i].Date.ToString("ddd d MMM") : $"Day {i + 1}";
+			leftOut.Add($"{label} ({reason})");
+			leftOutHours += wanted;
+		}
+		return (hours, leftOut, leftOutHours);
+	}
+
+	private static UserStoryDto? FindStory(List<UserStoryDto> stories, int projectId, string storyName) =>
+		stories.FirstOrDefault(st => st.ProjectId == projectId && string.Equals(st.Name.Trim(), storyName, StringComparison.OrdinalIgnoreCase));
+
+	/// <summary>A story whose dates don't cover the days that have hours (or that was
+	/// closed) is widened / reopened, so the hours can be logged under it.</summary>
+	private async Task<UserStoryDto> EnsureStoryCoversAsync(string employeeCode, UserStoryDto story, decimal[] hours, DateOnly weekStartDate, List<UserStoryDto> stories, CancellationToken ct)
+	{
+		var firstDay = weekStartDate.AddDays(Array.FindIndex(hours, h => h > 0));
+		var lastDay = weekStartDate.AddDays(Array.FindLastIndex(hours, h => h > 0));
+		if (story.IsActive && story.StartDate <= firstDay && story.EndDate >= lastDay) return story;
+
+		var start = story.StartDate < firstDay ? story.StartDate : firstDay;
+		var end = story.EndDate > lastDay ? story.EndDate : lastDay;
+		var updatedStory = await userStoryService.UpdateAsync(employeeCode, story.Id, new UpdateUserStoryRequest(story.Name, start, end), ct);
+		stories[stories.IndexOf(story)] = updatedStory;
+		return updatedStory;
 	}
 
 	/// <summary>TEMPLATE (Dec 2026): the .xlsx an employee fills in and imports.
