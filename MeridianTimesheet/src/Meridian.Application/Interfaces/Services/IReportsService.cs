@@ -29,7 +29,10 @@ public interface IReportsService
 		// DATE RANGE (Nov 2026): optional exact dates. When given, only the days
 		// between them are counted. To revert: remove these two parameters.
 		DateOnly? fromDate = null,
-		DateOnly? toDate = null);
+		DateOnly? toDate = null,
+		// REPORT CLIENT LOCATION (Dec 2026): people at a client location in the caller's scope -
+		// shown with their working hours as Billable. Null/empty = none (as before).
+		IReadOnlyList<int>? clientLocationIds = null);
 
 	/// <summary>REPORT TASK DETAILS (Dec 2026): every task line behind the
 	/// report, with exactly the same filters as GetSummaryAsync (employees,

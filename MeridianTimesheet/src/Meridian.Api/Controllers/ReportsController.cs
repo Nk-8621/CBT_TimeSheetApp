@@ -44,9 +44,11 @@ public class ReportsController(IReportsService reportsService, IEmployeeService 
 			? await employeeService.GetAllAsync(ct)
 			: await employeeService.GetDirectReportsAsync(currentUser.EmployeeCode, ct);
 
-		// CLIENT LOCATION (Dec 2026): their hours are left out of all reports.
+		// CLIENT LOCATION (Dec 2026): they fill no timesheet, so they're kept out of the timesheet
+		// part; REPORT CLIENT LOCATION (Dec 2026): passed apart, shown with their hours as Billable.
 		var employeeIds = scopeEmployees.Where(e => !e.IsAtClientLocation).Select(e => e.Id).ToList();
-		return Ok(await reportsService.GetSummaryAsync(employeeIds, weekFrom, weekTo, departmentId, approvalStatus, ct, from, to));
+		var clientLocationIds = scopeEmployees.Where(e => e.IsAtClientLocation).Select(e => e.Id).ToList();
+		return Ok(await reportsService.GetSummaryAsync(employeeIds, weekFrom, weekTo, departmentId, approvalStatus, ct, from, to, clientLocationIds));
 	}
 
 	/// <summary>REPORTS DOWNLOAD (Nov 2026): the same report as /summary, as an
@@ -64,9 +66,10 @@ public class ReportsController(IReportsService reportsService, IEmployeeService 
 			? await employeeService.GetAllAsync(ct)
 			: await employeeService.GetDirectReportsAsync(currentUser.EmployeeCode, ct);
 
-		// CLIENT LOCATION (Dec 2026): their hours are left out of all reports.
+		// CLIENT LOCATION (Dec 2026): same as /summary - client-location people passed apart.
 		var employeeIds = scopeEmployees.Where(e => !e.IsAtClientLocation).Select(e => e.Id).ToList();
-		var summary = await reportsService.GetSummaryAsync(employeeIds, weekFrom, weekTo, departmentId, approvalStatus, ct, from, to);
+		var clientLocationIds = scopeEmployees.Where(e => e.IsAtClientLocation).Select(e => e.Id).ToList();
+		var summary = await reportsService.GetSummaryAsync(employeeIds, weekFrom, weekTo, departmentId, approvalStatus, ct, from, to, clientLocationIds);
 
 		// The details shown at the top of the Summary sheet.
 		var fromDate = from ?? weekFrom;

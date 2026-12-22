@@ -242,7 +242,7 @@ public class ReportsService(
 
 	public async Task<ReportsSummaryDto> GetSummaryAsync(
 		IReadOnlyList<int> employeeIds, DateOnly weekFrom, DateOnly weekTo, int? departmentId, string approvalStatus, CancellationToken ct = default,
-		DateOnly? fromDate = null, DateOnly? toDate = null)
+		DateOnly? fromDate = null, DateOnly? toDate = null, IReadOnlyList<int>? clientLocationIds = null)
 	{
 		var statusSet = StatusSets.TryGetValue(approvalStatus, out var s) ? s : StatusSets["all"];
 
@@ -325,6 +325,63 @@ public class ReportsService(
 			}
 		}
 
+		// REPORT CLIENT LOCATION (Dec 2026): people at a client location fill no timesheet and are
+		// Billable. Each is shown with all the working hours between the report's dates (holidays and
+		// week-offs 0, leave counted as a full day - the same as their Total hours) as Billable hours:
+		// the full hours under their department, and split equally between the projects they're
+		// allocated to that run each week (and those projects' customers). Their hours go into the
+		// cards and the Resource-wise tab too, but not into Task-wise. Shown with every status filter.
+		var clientContributions = new List<Contribution>();
+		var clientIds = new HashSet<int>();
+		var clientHoursById = new Dictionary<int, decimal>();
+		var clientLeaveById = new Dictionary<int, decimal>();
+		if (clientLocationIds is { Count: > 0 })
+		{
+			var clientRangeStart = fromDate ?? weekFrom;
+			var clientRangeEnd = toDate ?? weekTo.AddDays(6);
+			var clientProjects = (await masterDataRepository.GetProjectsWithAllocationsAsync(ct))
+				.SelectMany(p => p.EmployeeAllocations.Select(a => (a.EmployeeId, Project: p)))
+				.ToLookup(x => x.EmployeeId, x => x.Project);
+			foreach (var clientId in clientLocationIds.Distinct())
+			{
+				if (!employeeById.TryGetValue(clientId, out var clientPerson) || !clientPerson.IsActive || !clientPerson.IsAtClientLocation) continue;
+				if (departmentId is int clientDept && clientPerson.DepartmentId != clientDept) continue;
+				var clientAddedOn = DateOnly.FromDateTime(clientPerson.CreatedAt);
+				foreach (var clientWeek in weeksInRange)
+				{
+					var clientDays = (await dayTypeResolutionService.ResolveWeekAsync(clientId, clientWeek, ct))
+						.Where(d => d.Date >= clientRangeStart && d.Date <= clientRangeEnd)
+						.ToList();
+					clientLeaveById[clientId] = clientLeaveById.GetValueOrDefault(clientId)
+						+ clientDays.Sum(d => d.DayType == "L" ? 1m : d.DayType == "LH" ? 0.5m : 0m);
+					var clientWeekHours = clientDays.Where(d => d.Date >= clientAddedOn)
+						.Sum(d => d.DayType is "L" or "LH" ? Meridian.Application.Common.WeekMath.StandardHoursPerDay : d.CapacityHours);
+					if (clientWeekHours == 0) continue;
+					clientIds.Add(clientId);
+					clientHoursById[clientId] = clientHoursById.GetValueOrDefault(clientId) + clientWeekHours;
+					var clientWeekEnd = clientWeek.AddDays(6);
+					var clientRunning = clientProjects[clientId]
+						.Where(p => (p.StartDate is not DateOnly ps || ps <= clientWeekEnd) && (p.EndDate is not DateOnly pe || pe >= clientWeek))
+						.OrderBy(p => p.ProjectId)
+						.ToList();
+					// No running allocation: under the department only (AccountId / ProjectId 0).
+					if (clientRunning.Count == 0)
+					{
+						clientContributions.Add(new Contribution(clientPerson.DepartmentId, 0, 0, 0, 0, clientId, "Billable", clientWeekHours));
+						continue;
+					}
+					// Equal shares (2 decimals); the last project takes what's left, so they add up exactly.
+					var clientShare = Math.Round(clientWeekHours / clientRunning.Count, 2);
+					for (var clientIndex = 0; clientIndex < clientRunning.Count; clientIndex++)
+					{
+						var clientProject = clientRunning[clientIndex];
+						var clientHoursHere = clientIndex == clientRunning.Count - 1 ? clientWeekHours - clientShare * (clientRunning.Count - 1) : clientShare;
+						clientContributions.Add(new Contribution(clientPerson.DepartmentId, clientProject.AccountId, clientProject.ProjectId, 0, 0, clientId, "Billable", clientHoursHere));
+					}
+				}
+			}
+		}
+
 		// How an employee is labelled - used by the Resource-wise list and by
 		// the employee rows shown when a Department / Customer / Project row is expanded.
 		(string Label, string Sub) ResourceLabel(int id)
@@ -352,17 +409,20 @@ public class ReportsService(
 					// REPORT NOT STARTED (Dec 2026): 0 h here and Not Started in a week of the report.
 					var notStarted = employeeLevel && total == 0 && notStartedIds.Contains(g.Key);
 					var notStartedCount = resourceRows?.Count(r => r.NotStarted) ?? 0;
+					// REPORT CLIENT LOCATION (Dec 2026)
+					var clientLocation = employeeLevel && clientIds.Contains(g.Key);
 					return new ReportRollupRowDto(label, sub, total, billable, partialBillable, nonBillable, resources, resourceRows, employeeCode,
-						notStarted, notStartedCount);
+						notStarted, notStartedCount, ClientLocation: clientLocation);
 				})
 				.OrderByDescending(r => r.TotalHours)
 				.ToList();
 		}
 
-		var deptWise = BuildRollup(contributions.Concat(notStartedContributions).GroupBy(c => c.DeptId), id =>
+		var deptWise = BuildRollup(contributions.Concat(notStartedContributions).Concat(clientContributions).GroupBy(c => c.DeptId), id =>
 			deptById.TryGetValue(id, out var d) ? (d.Name, d.Code) : ("—", "—"), includeResources: true);
 
-		var accWise = BuildRollup(contributions.Concat(notStartedContributions.Where(c => c.AccountId != 0)).GroupBy(c => c.AccountId), id =>
+		var accWise = BuildRollup(contributions.Concat(notStartedContributions.Where(c => c.AccountId != 0))
+			.Concat(clientContributions.Where(c => c.AccountId != 0)).GroupBy(c => c.AccountId), id =>
 		{
 			if (!accountById.TryGetValue(id, out var a)) return ("—", "—");
 			var deptName = deptById.TryGetValue(a.DepartmentId, out var d) ? d.Name : "—";
@@ -377,9 +437,10 @@ public class ReportsService(
 			return (p.Name, $"{p.Code} · {accName}");
 		}
 
-		var projWise = BuildRollup(contributions.Concat(notStartedContributions.Where(c => c.ProjectId != 0)).GroupBy(c => c.ProjectId), ProjectLabel, includeResources: true);
+		var projWise = BuildRollup(contributions.Concat(notStartedContributions.Where(c => c.ProjectId != 0))
+			.Concat(clientContributions.Where(c => c.ProjectId != 0)).GroupBy(c => c.ProjectId), ProjectLabel, includeResources: true);
 
-		var resWise = BuildRollup(contributions.GroupBy(c => c.EmployeeId), ResourceLabel);
+		var resWise = BuildRollup(contributions.Concat(clientContributions).GroupBy(c => c.EmployeeId), ResourceLabel);
 
 		var taskWise = BuildRollup(contributions.GroupBy(c => c.TaskId), id =>
 		{
@@ -389,8 +450,9 @@ public class ReportsService(
 			return (t.Name, $"{moduleName} · {projName}");
 		});
 
-		var totalHours = contributions.Sum(c => c.Hours);
-		var totalBillable = contributions.Where(c => c.Classification == "Billable").Sum(c => c.Hours);
+		// REPORT CLIENT LOCATION (Dec 2026): their hours count in Hours logged and Billable.
+		var totalHours = contributions.Sum(c => c.Hours) + clientContributions.Sum(c => c.Hours);
+		var totalBillable = contributions.Where(c => c.Classification == "Billable").Sum(c => c.Hours) + clientContributions.Sum(c => c.Hours);
 		var totalPartialBillable = contributions.Where(c => c.Classification == "PartialBillable").Sum(c => c.Hours);
 		var totalNonBillable = contributions.Where(c => c.Classification == "NonBillable").Sum(c => c.Hours);
 
@@ -399,6 +461,7 @@ public class ReportsService(
 		// staff are already left out of employeeIds) - plus anyone who logged anyway, so the
 		// count never exceeds the total.
 		var reportingIds = contributions.Select(c => c.EmployeeId).ToHashSet();
+		reportingIds.UnionWith(clientIds); // REPORT CLIENT LOCATION (Dec 2026)
 		var expectedIds = new HashSet<int>(reportingIds);
 		// A deactivated person is counted only for weeks they have data in - the same
 		// rule Team Compliance uses (any task line or timesheet record that week).
@@ -461,14 +524,24 @@ public class ReportsService(
 			}
 		}
 
+		// REPORT CLIENT LOCATION (Dec 2026): their hours are also their Total hours (and add to the
+		// Hours logged card's total), with their leave days for the Leaves column.
+		foreach (var clientId in clientIds)
+		{
+			var clientTotal = clientHoursById.GetValueOrDefault(clientId);
+			totalAvailableHours += clientTotal;
+			availableByEmployee[clientId] = clientTotal;
+			leaveByEmployee[clientId] = clientLeaveById.GetValueOrDefault(clientId);
+		}
+
 		// RESOURCE-WISE TAB (Dec 2026): one row per person - everyone with hours, plus Not Started
 		// people with 0 h (not with the Approved filter) - A-Z, with their available hours and
 		// their project-wise logged hours underneath. ResourceWise (the Excel sheet) is unchanged.
 		var employeeIdByCode = employeeById.Values
 			.GroupBy(e => e.EmployeeCode, StringComparer.OrdinalIgnoreCase)
 			.ToDictionary(g => g.Key, g => g.First().EmployeeId, StringComparer.OrdinalIgnoreCase);
-		var contributionsByEmployee = contributions.ToLookup(c => c.EmployeeId);
-		var resourceProjectWise = BuildRollup(contributions.Concat(notStartedContributions).GroupBy(c => c.EmployeeId), ResourceLabel, employeeLevel: true)
+		var contributionsByEmployee = contributions.Concat(clientContributions.Where(c => c.ProjectId != 0)).ToLookup(c => c.EmployeeId);
+		var resourceProjectWise = BuildRollup(contributions.Concat(notStartedContributions).Concat(clientContributions).GroupBy(c => c.EmployeeId), ResourceLabel, employeeLevel: true)
 			.Select(row =>
 			{
 				var personId = row.EmployeeCode is string code && employeeIdByCode.TryGetValue(code, out var foundId) ? foundId : 0;
@@ -495,7 +568,9 @@ public class ReportsService(
 		List<ReportRollupRowDto> WithLeaves(List<ReportRollupRowDto> rows) => rows
 			.Select(r =>
 			{
-				var people = r.Resources?.Select(e => e with { LeaveDays = LeaveOf(e.EmployeeCode), AvailableHours = AvailableOf(e.EmployeeCode) }).ToList();
+				// REPORT CLIENT LOCATION (Dec 2026): a client-location person's Total hours under a row are
+				// their hours there (Total = Logged = Billable), so a project share isn't shown as < 100%.
+				var people = r.Resources?.Select(e => e with { LeaveDays = LeaveOf(e.EmployeeCode), AvailableHours = e.ClientLocation ? e.TotalHours : AvailableOf(e.EmployeeCode) }).ToList();
 				var withAvailable = people?.Where(e => e.AvailableHours is not null).ToList();
 				return r with
 				{
@@ -512,7 +587,7 @@ public class ReportsService(
 		return new ReportsSummaryDto(
 			totalHours, totalBillable, totalPartialBillable, totalNonBillable,
 			reportingIds.Count,
-			contributions.Select(c => c.ProjectId).Distinct().Count(),
+			contributions.Select(c => c.ProjectId).Concat(clientContributions.Where(c => c.ProjectId != 0).Select(c => c.ProjectId)).Distinct().Count(),
 			contributions.Count,
 			deptWise, accWise, projWise, resWise, taskWise,
 			expectedIds.Count,

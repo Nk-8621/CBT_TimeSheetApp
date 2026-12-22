@@ -61,7 +61,10 @@ public record ReportRollupRowDto(
 	// REPORT LEAVES ON SCREEN (Dec 2026): leave days inside the report's dates (full day 1,
 	// half day 0.5) - a person's own on their row, the sum of its people on a group row.
 	// Same numbers as the Excel's Leaves column.
-	decimal? LeaveDays = null
+	decimal? LeaveDays = null,
+	// REPORT CLIENT LOCATION (Dec 2026): on an employee row - the person is at a client
+	// location (no timesheet; their working hours are shown as Billable).
+	bool ClientLocation = false
 );
 
 /// <summary>The full Reports screen payload — top KPIs plus all five rollup

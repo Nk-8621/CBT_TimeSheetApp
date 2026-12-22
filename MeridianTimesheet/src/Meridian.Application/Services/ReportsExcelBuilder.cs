@@ -160,7 +160,8 @@ public static class ReportsExcelBuilder
 				row++;
 				sheet.Cell(row, 3).Value = employee.Key;
 				sheet.Cell(row, 3).Style.Alignment.Indent = 1;
-				sheet.Cell(row, 4).Value = employee.SubLabel;
+				// REPORT CLIENT LOCATION (Dec 2026): marked after the designation and department.
+				sheet.Cell(row, 4).Value = employee.ClientLocation ? $"{employee.SubLabel} · Client location" : employee.SubLabel;
 				WriteHourColumns(sheet, row, employee);
 				if (withLeaves) SetLeaveDays(sheet.Cell(row, 12), LeavesOf(employee));
 				StyleRow(sheet, row, headers.Length, bold: false, fill: null);
