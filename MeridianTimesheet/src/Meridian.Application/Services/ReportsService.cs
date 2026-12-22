@@ -478,13 +478,25 @@ public class ReportsService(
 
 		// REPORT LEAVES ON SCREEN (Dec 2026): Department / Customer / Project rows - each person's
 		// leave days, and the group's total (the sum of its people, as in the Excel).
+		// GROUP TOTAL HOURS (Dec 2026): the same rows also get Total hours (available) - each
+		// person's own, and the group's = the sum of its people's, each person counted with their
+		// full available hours in every department / customer / project they appear under.
+		// Null when none of its people fill a timesheet.
 		decimal LeaveOf(string? code) =>
 			code is not null && employeeIdByCode.TryGetValue(code, out var leaveId) ? leaveByEmployee.GetValueOrDefault(leaveId) : 0m;
+		decimal? AvailableOf(string? code) =>
+			code is not null && employeeIdByCode.TryGetValue(code, out var personKey) && availableByEmployee.TryGetValue(personKey, out var personAvailable) ? personAvailable : null;
 		List<ReportRollupRowDto> WithLeaves(List<ReportRollupRowDto> rows) => rows
 			.Select(r =>
 			{
-				var people = r.Resources?.Select(e => e with { LeaveDays = LeaveOf(e.EmployeeCode) }).ToList();
-				return r with { Resources = people, LeaveDays = people?.Sum(e => e.LeaveDays ?? 0m) ?? 0m };
+				var people = r.Resources?.Select(e => e with { LeaveDays = LeaveOf(e.EmployeeCode), AvailableHours = AvailableOf(e.EmployeeCode) }).ToList();
+				var withAvailable = people?.Where(e => e.AvailableHours is not null).ToList();
+				return r with
+				{
+					Resources = people,
+					LeaveDays = people?.Sum(e => e.LeaveDays ?? 0m) ?? 0m,
+					AvailableHours = withAvailable is { Count: > 0 } ? withAvailable.Sum(e => e.AvailableHours ?? 0m) : null,
+				};
 			})
 			.ToList();
 		deptWise = WithLeaves(deptWise);
