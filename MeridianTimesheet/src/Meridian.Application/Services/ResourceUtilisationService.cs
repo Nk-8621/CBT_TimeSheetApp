@@ -94,7 +94,7 @@ public class ResourceUtilisationService(
 						&& (x.Project.EndDate is not DateOnly e || e >= monthStart))
 					.ToList();
 				var projectsThisMonth = active
-					.Select(x => new ResourceUtilisationProjectDto(x.Project.Name, AccountOf(x.Project.ProjectId), x.Allocation.Classification))
+					.Select(x => new ResourceUtilisationProjectDto(x.Project.Name, AccountOf(x.Project.ProjectId), x.Allocation.Classification, x.Allocation.BillingCategory))
 					.OrderBy(p => p.ProjectName).ToList();
 				var clients = projectsThisMonth.Select(p => p.AccountName).Where(n => n != "—")
 					.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n).ToList();

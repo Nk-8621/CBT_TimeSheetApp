@@ -19,4 +19,5 @@ public record ResourceUtilisationMonthDto(
 	IReadOnlyList<ResourceUtilisationProjectDto> Projects,
 	IReadOnlyList<string> Clients);
 
-public record ResourceUtilisationProjectDto(string ProjectName, string AccountName, string Classification);
+// BILLABLE CATEGORY (Dec 2026): AMS / T&M / FB set on a Billable allocation (null = not set).
+public record ResourceUtilisationProjectDto(string ProjectName, string AccountName, string Classification, string? BillingCategory = null);

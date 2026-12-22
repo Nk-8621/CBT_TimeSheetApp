@@ -369,12 +369,15 @@ public class ReportsService(
 			return (a.Name, $"{a.AccountType} · {deptName}");
 		}, includeResources: true);
 
-		var projWise = BuildRollup(contributions.Concat(notStartedContributions.Where(c => c.ProjectId != 0)).GroupBy(c => c.ProjectId), id =>
+		// How a project is labelled - Project-wise tab, and the project lines of the Resource-wise tab.
+		(string Label, string Sub) ProjectLabel(int id)
 		{
 			if (!projectById.TryGetValue(id, out var p)) return ("—", "—");
 			var accName = accountById.TryGetValue(p.AccountId, out var a) ? a.Name : "—";
 			return (p.Name, $"{p.Code} · {accName}");
-		}, includeResources: true);
+		}
+
+		var projWise = BuildRollup(contributions.Concat(notStartedContributions.Where(c => c.ProjectId != 0)).GroupBy(c => c.ProjectId), ProjectLabel, includeResources: true);
 
 		var resWise = BuildRollup(contributions.GroupBy(c => c.EmployeeId), ResourceLabel);
 
@@ -417,21 +420,76 @@ public class ReportsService(
 		var rangeStart = fromDate ?? weekFrom;
 		var rangeEnd = toDate ?? weekTo.AddDays(6);
 		var totalAvailableHours = 0m;
+		// RESOURCE-WISE TAB (Dec 2026): the same available hours, per person.
+		var availableByEmployee = new Dictionary<int, decimal>();
+		// REPORT LEAVES ON SCREEN (Dec 2026): leave days of everyone shown in the tabs, read from
+		// the same calendar in the same pass (full day 1, half day 0.5) - as the Excel does.
+		var leaveByEmployee = new Dictionary<int, decimal>();
+		var reportPeople = contributions.Select(c => c.EmployeeId).Concat(notStartedContributions.Select(c => c.EmployeeId)).ToHashSet();
 		foreach (var availableId in employeeIds.Distinct())
 		{
-			if (!employeeById.TryGetValue(availableId, out var person) || !person.IsActive || person.IsAtClientLocation) continue;
-			if (departmentId is int availableDept && person.DepartmentId != availableDept) continue;
-			if (!AccessControlService.RequiresTimesheet(person)) continue;
+			if (!employeeById.TryGetValue(availableId, out var person)) continue;
+			var countsAvailable = person.IsActive && !person.IsAtClientLocation
+				&& (departmentId is not int availableDept || person.DepartmentId == availableDept)
+				&& AccessControlService.RequiresTimesheet(person);
+			var inReport = reportPeople.Contains(availableId);
+			if (!countsAvailable && !inReport) continue;
 			var addedOn = DateOnly.FromDateTime(person.CreatedAt);
 			foreach (var availableWeek in weeksInRange)
 			{
-				if (addedOn > availableWeek.AddDays(6)) continue;
+				var addedBeforeWeekEnd = addedOn <= availableWeek.AddDays(6);
+				if (!inReport && !addedBeforeWeekEnd) continue;
 				var days = await dayTypeResolutionService.ResolveWeekAsync(availableId, availableWeek, ct);
-				totalAvailableHours += days
-					.Where(d => d.Date >= rangeStart && d.Date <= rangeEnd && d.Date >= addedOn)
-					.Sum(d => d.CapacityHours);
+				if (countsAvailable && addedBeforeWeekEnd)
+				{
+					var weekAvailable = days
+						.Where(d => d.Date >= rangeStart && d.Date <= rangeEnd && d.Date >= addedOn)
+						.Sum(d => d.CapacityHours);
+					totalAvailableHours += weekAvailable;
+					availableByEmployee[availableId] = availableByEmployee.GetValueOrDefault(availableId) + weekAvailable;
+				}
+				if (inReport)
+					leaveByEmployee[availableId] = leaveByEmployee.GetValueOrDefault(availableId) + days
+						.Where(d => d.Date >= rangeStart && d.Date <= rangeEnd)
+						.Sum(d => d.DayType == "L" ? 1m : d.DayType == "LH" ? 0.5m : 0m);
 			}
 		}
+
+		// RESOURCE-WISE TAB (Dec 2026): one row per person - everyone with hours, plus Not Started
+		// people with 0 h (not with the Approved filter) - A-Z, with their available hours and
+		// their project-wise logged hours underneath. ResourceWise (the Excel sheet) is unchanged.
+		var employeeIdByCode = employeeById.Values
+			.GroupBy(e => e.EmployeeCode, StringComparer.OrdinalIgnoreCase)
+			.ToDictionary(g => g.Key, g => g.First().EmployeeId, StringComparer.OrdinalIgnoreCase);
+		var contributionsByEmployee = contributions.ToLookup(c => c.EmployeeId);
+		var resourceProjectWise = BuildRollup(contributions.Concat(notStartedContributions).GroupBy(c => c.EmployeeId), ResourceLabel, employeeLevel: true)
+			.Select(row =>
+			{
+				var personId = row.EmployeeCode is string code && employeeIdByCode.TryGetValue(code, out var foundId) ? foundId : 0;
+				return row with
+				{
+					Resources = BuildRollup(contributionsByEmployee[personId].GroupBy(c => c.ProjectId), ProjectLabel),
+					AvailableHours = availableByEmployee.TryGetValue(personId, out var available) ? available : null,
+					LeaveDays = leaveByEmployee.GetValueOrDefault(personId),
+				};
+			})
+			.OrderBy(r => r.Key, StringComparer.OrdinalIgnoreCase)
+			.ToList();
+
+		// REPORT LEAVES ON SCREEN (Dec 2026): Department / Customer / Project rows - each person's
+		// leave days, and the group's total (the sum of its people, as in the Excel).
+		decimal LeaveOf(string? code) =>
+			code is not null && employeeIdByCode.TryGetValue(code, out var leaveId) ? leaveByEmployee.GetValueOrDefault(leaveId) : 0m;
+		List<ReportRollupRowDto> WithLeaves(List<ReportRollupRowDto> rows) => rows
+			.Select(r =>
+			{
+				var people = r.Resources?.Select(e => e with { LeaveDays = LeaveOf(e.EmployeeCode) }).ToList();
+				return r with { Resources = people, LeaveDays = people?.Sum(e => e.LeaveDays ?? 0m) ?? 0m };
+			})
+			.ToList();
+		deptWise = WithLeaves(deptWise);
+		accWise = WithLeaves(accWise);
+		projWise = WithLeaves(projWise);
 
 		return new ReportsSummaryDto(
 			totalHours, totalBillable, totalPartialBillable, totalNonBillable,
@@ -440,7 +498,8 @@ public class ReportsService(
 			contributions.Count,
 			deptWise, accWise, projWise, resWise, taskWise,
 			expectedIds.Count,
-			totalAvailableHours
+			totalAvailableHours,
+			resourceProjectWise
 		);
 	}
 }

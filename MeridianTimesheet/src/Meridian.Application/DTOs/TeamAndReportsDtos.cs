@@ -54,7 +54,14 @@ public record ReportRollupRowDto(
 	// with 0 h under their department and allocated projects / customers. On a group row -
 	// how many of its people are Not Started.
 	bool NotStarted = false,
-	int NotStartedCount = 0
+	int NotStartedCount = 0,
+	// RESOURCE-WISE TAB (Dec 2026): on a person's row - their available hours between the
+	// report's dates (as on the Hours logged card); null when they don't fill a timesheet.
+	decimal? AvailableHours = null,
+	// REPORT LEAVES ON SCREEN (Dec 2026): leave days inside the report's dates (full day 1,
+	// half day 0.5) - a person's own on their row, the sum of its people on a group row.
+	// Same numbers as the Excel's Leaves column.
+	decimal? LeaveDays = null
 );
 
 /// <summary>The full Reports screen payload — top KPIs plus all five rollup
@@ -101,5 +108,9 @@ public record ReportsSummaryDto(
 	// HOURS LOGGED CARD (Dec 2026): available hours between the report's dates for the people
 	// who fill a timesheet - working days x 8 h, less holidays, W-OFFs and leave (half day 4 h),
 	// the same as "x / 32 h" on My Timesheet. The card shows ActualHours / TotalAvailableHours.
-	decimal TotalAvailableHours = 0
+	decimal TotalAvailableHours = 0,
+	// RESOURCE-WISE TAB (Dec 2026): one row per person (with hours, or Not Started with 0 h),
+	// A-Z, with AvailableHours and their project-wise logged hours in Resources. Separate from
+	// ResourceWise, which the Excel's Resource-wise sheet keeps using unchanged.
+	IReadOnlyList<ReportRollupRowDto>? ResourceProjectWise = null
 );
