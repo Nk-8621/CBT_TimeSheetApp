@@ -446,7 +446,13 @@ public class ReportsService(
 						.Where(d => d.Date >= rangeStart && d.Date <= rangeEnd && d.Date >= addedOn)
 						.Sum(d => d.CapacityHours);
 					totalAvailableHours += weekAvailable;
-					availableByEmployee[availableId] = availableByEmployee.GetValueOrDefault(availableId) + weekAvailable;
+					// TOTAL HOURS IN THE TABS (Dec 2026): all the working hours of the period - leave
+					// days are NOT taken off (a leave or half-day leave counts as a full day).
+					// Holidays and week-offs still count 0. The Hours logged card is unchanged.
+					var weekTotal = days
+						.Where(d => d.Date >= rangeStart && d.Date <= rangeEnd && d.Date >= addedOn)
+						.Sum(d => d.DayType is "L" or "LH" ? Meridian.Application.Common.WeekMath.StandardHoursPerDay : d.CapacityHours);
+					availableByEmployee[availableId] = availableByEmployee.GetValueOrDefault(availableId) + weekTotal;
 				}
 				if (inReport)
 					leaveByEmployee[availableId] = leaveByEmployee.GetValueOrDefault(availableId) + days
