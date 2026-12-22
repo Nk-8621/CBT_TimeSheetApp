@@ -346,7 +346,6 @@ public class ReportsService(
 			{
 				if (!employeeById.TryGetValue(clientId, out var clientPerson) || !clientPerson.IsActive || !clientPerson.IsAtClientLocation) continue;
 				if (departmentId is int clientDept && clientPerson.DepartmentId != clientDept) continue;
-				var clientAddedOn = DateOnly.FromDateTime(clientPerson.CreatedAt);
 				foreach (var clientWeek in weeksInRange)
 				{
 					var clientDays = (await dayTypeResolutionService.ResolveWeekAsync(clientId, clientWeek, ct))
@@ -354,7 +353,7 @@ public class ReportsService(
 						.ToList();
 					clientLeaveById[clientId] = clientLeaveById.GetValueOrDefault(clientId)
 						+ clientDays.Sum(d => d.DayType == "L" ? 1m : d.DayType == "LH" ? 0.5m : 0m);
-					var clientWeekHours = clientDays.Where(d => d.Date >= clientAddedOn)
+					var clientWeekHours = clientDays
 						.Sum(d => d.DayType is "L" or "LH" ? Meridian.Application.Common.WeekMath.StandardHoursPerDay : d.CapacityHours);
 					if (clientWeekHours == 0) continue;
 					clientIds.Add(clientId);
@@ -496,12 +495,14 @@ public class ReportsService(
 				&& (departmentId is not int availableDept || person.DepartmentId == availableDept)
 				&& AccessControlService.RequiresTimesheet(person);
 			var inReport = reportPeople.Contains(availableId);
-			if (!countsAvailable && !inReport) continue;
+			// TOTAL HOURS IN THE TABS (Dec 2026): every active person in the department filter (they make
+			// up their department's Total), plus everyone shown in the report.
+			var countsPeriod = inReport || (person.IsActive && (departmentId is not int periodDept || person.DepartmentId == periodDept));
+			if (!countsAvailable && !countsPeriod) continue;
 			var addedOn = DateOnly.FromDateTime(person.CreatedAt);
 			foreach (var availableWeek in weeksInRange)
 			{
 				var addedBeforeWeekEnd = addedOn <= availableWeek.AddDays(6);
-				if (!inReport && !addedBeforeWeekEnd) continue;
 				var days = await dayTypeResolutionService.ResolveWeekAsync(availableId, availableWeek, ct);
 				if (countsAvailable && addedBeforeWeekEnd)
 				{
@@ -509,11 +510,15 @@ public class ReportsService(
 						.Where(d => d.Date >= rangeStart && d.Date <= rangeEnd && d.Date >= addedOn)
 						.Sum(d => d.CapacityHours);
 					totalAvailableHours += weekAvailable;
-					// TOTAL HOURS IN THE TABS (Dec 2026): all the working hours of the period - leave
-					// days are NOT taken off (a leave or half-day leave counts as a full day).
-					// Holidays and week-offs still count 0. The Hours logged card is unchanged.
+				}
+				// TOTAL HOURS IN THE TABS (Dec 2026): the period's working hours - every working day x 8 h,
+				// holidays and week-offs 0 (the person's own calendar). Leave is NOT taken off (a leave or
+				// half-day leave counts as a full day), and the whole period counts even for someone added
+				// to the app part-way through. The Hours logged card is unchanged.
+				if (countsPeriod)
+				{
 					var weekTotal = days
-						.Where(d => d.Date >= rangeStart && d.Date <= rangeEnd && d.Date >= addedOn)
+						.Where(d => d.Date >= rangeStart && d.Date <= rangeEnd)
 						.Sum(d => d.DayType is "L" or "LH" ? Meridian.Application.Common.WeekMath.StandardHoursPerDay : d.CapacityHours);
 					availableByEmployee[availableId] = availableByEmployee.GetValueOrDefault(availableId) + weekTotal;
 				}
@@ -533,6 +538,13 @@ public class ReportsService(
 			availableByEmployee[clientId] = clientTotal;
 			leaveByEmployee[clientId] = clientLeaveById.GetValueOrDefault(clientId);
 		}
+
+		// DEPARTMENT TOTAL HOURS (Dec 2026): a department's Total hours = the period's working hours of
+		// ALL its active employees (and anyone of it shown in the report), whether they logged or not.
+		var departmentTotalByName = availableByEmployee
+			.Where(x => employeeById.ContainsKey(x.Key))
+			.GroupBy(x => deptById.TryGetValue(employeeById[x.Key].DepartmentId, out var totalDept) ? totalDept.Name : "—")
+			.ToDictionary(g => g.Key, g => g.Sum(x => x.Value));
 
 		// RESOURCE-WISE TAB (Dec 2026): one row per person - everyone with hours, plus Not Started
 		// people with 0 h (not with the Approved filter) - A-Z, with their available hours and
@@ -565,7 +577,7 @@ public class ReportsService(
 			code is not null && employeeIdByCode.TryGetValue(code, out var leaveId) ? leaveByEmployee.GetValueOrDefault(leaveId) : 0m;
 		decimal? AvailableOf(string? code) =>
 			code is not null && employeeIdByCode.TryGetValue(code, out var personKey) && availableByEmployee.TryGetValue(personKey, out var personAvailable) ? personAvailable : null;
-		List<ReportRollupRowDto> WithLeaves(List<ReportRollupRowDto> rows) => rows
+		List<ReportRollupRowDto> WithLeaves(List<ReportRollupRowDto> rows, IReadOnlyDictionary<string, decimal>? groupTotals = null) => rows
 			.Select(r =>
 			{
 				// REPORT CLIENT LOCATION (Dec 2026): a client-location person's Total hours under a row are
@@ -576,11 +588,13 @@ public class ReportsService(
 				{
 					Resources = people,
 					LeaveDays = people?.Sum(e => e.LeaveDays ?? 0m) ?? 0m,
-					AvailableHours = withAvailable is { Count: > 0 } ? withAvailable.Sum(e => e.AvailableHours ?? 0m) : null,
+					// DEPARTMENT TOTAL HOURS (Dec 2026): departments use groupTotals (all their active people).
+					AvailableHours = groupTotals is not null && groupTotals.TryGetValue(r.Key, out var groupTotal) ? groupTotal
+						: withAvailable is { Count: > 0 } ? withAvailable.Sum(e => e.AvailableHours ?? 0m) : null,
 				};
 			})
 			.ToList();
-		deptWise = WithLeaves(deptWise);
+		deptWise = WithLeaves(deptWise, departmentTotalByName);
 		accWise = WithLeaves(accWise);
 		projWise = WithLeaves(projWise);
 
