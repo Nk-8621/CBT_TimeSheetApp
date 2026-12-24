@@ -15,14 +15,16 @@ namespace Meridian.Application.Services;
 /// - Date and Holiday name are required.
 /// - Applies to (location) can be blank - it is then "All India", the same
 ///   default as the Add holiday form.
-/// - Client can be blank (a Carbynetech holiday) or one of the clients
-///   (Customer accounts) in Master Data - the template's drop-down lists them.
+/// - Client can be blank or "Carbynetech" (a Carbynetech holiday - company-wide,
+///   saved with no client, like "All clients" on the Add holiday form), or one of
+///   the clients (Customer accounts) in Master Data - the template's drop-down lists them.
 /// The same Date + Applies to + Client must not repeat, in the file or in the
 /// app (the database's unique index). If any row has a problem, nothing is saved.
 /// </summary>
 public class HolidayExcelService(IMasterDataRepository repository) : IHolidayExcelService
 {
 	private const string DefaultLocation = "All India"; // same default as the Add holiday form
+	private const string CompanyName = "Carbynetech";   // first in the drop-down = a company-wide holiday
 	private const int NameMaxLength = 150;              // Carbynetech_Holiday.Name
 	private const int LocationMaxLength = 100;          // Carbynetech_Holiday.Location
 	private const int LastTemplateRow = 1000;
@@ -58,7 +60,7 @@ public class HolidayExcelService(IMasterDataRepository repository) : IHolidayExc
 			"Date - the holiday date (DD-MM-YYYY). Required.",
 			$"Holiday Name - e.g. Republic Day (up to {NameMaxLength} characters). Required.",
 			$"Applies To - the location, e.g. All India or Hyderabad. Leave empty for \"{DefaultLocation}\".",
-			"Client Name - pick a client from the drop-down for a client's holiday. Leave empty for a Carbynetech holiday.",
+			$"Client Name - pick {CompanyName} (or leave it empty) for a Carbynetech holiday, or pick a client from the drop-down for that client's holiday.",
 			"The same Date + Applies To + Client Name can appear only once - in the file and in the app.",
 			"If any row has a problem, nothing is saved - fix the rows listed and upload again.",
 		};
@@ -80,7 +82,7 @@ public class HolidayExcelService(IMasterDataRepository repository) : IHolidayExc
 			validation.List(lists.Range(1, 1, clientNames.Count, 1), true);
 			validation.IgnoreBlanks = true;
 			validation.ErrorTitle = "Not in the list";
-			validation.ErrorMessage = "Pick a client from the list, or leave it empty for a Carbynetech holiday.";
+			validation.ErrorMessage = $"Pick {CompanyName} or a client from the list.";
 		}
 
 		using var stream = new MemoryStream();
@@ -99,6 +101,12 @@ public class HolidayExcelService(IMasterDataRepository repository) : IHolidayExc
 			.GroupBy(a => a.Name.Trim(), StringComparer.OrdinalIgnoreCase)
 			.ToDictionary(g => g.Key, g => g.First().AccountId, StringComparer.OrdinalIgnoreCase);
 		var existing = await repository.GetHolidaysAsync(ct: ct);
+		// A Carbynetech holiday already saved under an Internal account (e.g. the "Carbynetech"
+		// account) shows as Carbynetech on the calendar too, so it also counts as a repeat.
+		var internalIds = (await repository.GetAccountsAsync(ct))
+			.Where(a => a.AccountType == AccountType.Internal)
+			.Select(a => a.AccountId)
+			.ToHashSet();
 
 		XLWorkbook workbook;
 		try
@@ -134,6 +142,8 @@ public class HolidayExcelService(IMasterDataRepository repository) : IHolidayExc
 				else if (location.Length > LocationMaxLength) problems.Add($"Applies To is longer than {LocationMaxLength} characters");
 
 				int? accountId = null;
+				if (string.Equals(clientName, CompanyName, StringComparison.OrdinalIgnoreCase))
+					clientName = ""; // Carbynetech = company-wide (no client), same as empty
 				if (clientName.Length > 0)
 				{
 					if (clientsByName.TryGetValue(clientName, out var foundId)) accountId = foundId;
@@ -154,7 +164,8 @@ public class HolidayExcelService(IMasterDataRepository repository) : IHolidayExc
 					errors.Add($"Row {rowNumber}: same Date, Applies To and Client as row {sameInFile.RowNumber}.");
 					continue;
 				}
-				var inApp = existing.FirstOrDefault(h => h.HolidayDate == date!.Value && h.AccountId == accountId
+				var inApp = existing.FirstOrDefault(h => h.HolidayDate == date!.Value
+					&& (h.AccountId == accountId || (accountId is null && h.AccountId is int hid && internalIds.Contains(hid)))
 					&& string.Equals(h.Location, location, StringComparison.OrdinalIgnoreCase));
 				if (inApp is not null)
 				{
@@ -185,14 +196,14 @@ public class HolidayExcelService(IMasterDataRepository repository) : IHolidayExc
 		return new HolidayImportResultDto(validRows.Count, []);
 	}
 
-	/// <summary>The clients (Customer accounts) in Master Data, A-Z - the template's drop-down.</summary>
+	/// <summary>The template's drop-down: Carbynetech first, then the clients (Customer accounts) A-Z.</summary>
 	private async Task<List<string>> ClientNamesAsync(CancellationToken ct) =>
-		(await repository.GetAccountsAsync(ct))
+		new[] { CompanyName }.Concat((await repository.GetAccountsAsync(ct))
 			.Where(a => a.AccountType == AccountType.Customer)
 			.Select(a => a.Name?.Trim() ?? "")
-			.Where(n => n.Length > 0)
+			.Where(n => n.Length > 0 && !string.Equals(n, CompanyName, StringComparison.OrdinalIgnoreCase))
 			.Distinct(StringComparer.OrdinalIgnoreCase)
-			.OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+			.OrderBy(n => n, StringComparer.OrdinalIgnoreCase))
 			.ToList();
 
 	private static DateOnly? ReadDate(IXLCell cell)
