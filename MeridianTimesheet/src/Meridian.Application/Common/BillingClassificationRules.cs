@@ -8,9 +8,12 @@ public static class BillingClassificationRules
 
     public static readonly IReadOnlyDictionary<string, string[]> AllowedCategories = new Dictionary<string, string[]>
     {
-        ["Billable"] = ["AMS", "T&M", "FB"],
-        ["NonBillable"] = ["OH"],
-        ["PartialBillable"] = [],
+        // HOURLY / SHADOW (Dec 2026): Hourly for Billable and Partial billable; Shadow (shown as
+        // "Shadow Resource" - BillingCategory holds 10 characters) for Non-billable. Only Billable
+        // needs a category; the others are optional.
+        ["Billable"] = ["AMS", "T&M", "FB", "Hourly"],
+        ["NonBillable"] = ["OH", "Shadow"],
+        ["PartialBillable"] = ["Hourly"],
     };
 
     public static void Validate(string classification, string? billingCategory)
