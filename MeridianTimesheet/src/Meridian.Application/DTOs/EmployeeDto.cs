@@ -15,7 +15,9 @@ public record EmployeeDto(
 	int? PrimaryAccountId = null,
 	string? Email = null,
 	bool IsAtClientLocation = false, // CLIENT LOCATION (Dec 2026)
-	string? WelcomeEmail = null // WELCOME EMAIL (Dec 2026): set only on the create response
+	string? WelcomeEmail = null, // WELCOME EMAIL (Dec 2026): set only on the create response
+	string? Team = null,  // TEAM AND SKILLS (Dec 2026): optional tech team, e.g. ".NET"
+	string? Skills = null // TEAM AND SKILLS (Dec 2026): optional, comma-separated, e.g. ".NET, React, SQL"
 );
 
 public record RoleDto(string Code, string Name, IReadOnlyList<string> AllowedNavKeys);

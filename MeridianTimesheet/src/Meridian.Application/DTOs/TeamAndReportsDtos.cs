@@ -18,7 +18,10 @@ public record TeamComplianceRowDto(
 	// NEVER NOTIFY (Dec 2026): in Common/NotifyExclusions.cs - not offered in the Notify box.
 	bool ExcludedFromNotify = false,
 	// REPORTING MANAGER (Dec 2026): for the manager filter and "Reports to" line.
-	string? ManagerName = null
+	string? ManagerName = null,
+	// TEAM AND SKILLS (Dec 2026): shown under the name and matched by the search.
+	string? Team = null,
+	string? Skills = null
 );
 
 public record ProjectHoursReportRowDto(
@@ -64,7 +67,10 @@ public record ReportRollupRowDto(
 	decimal? LeaveDays = null,
 	// REPORT CLIENT LOCATION (Dec 2026): on an employee row - the person is at a client
 	// location (no timesheet; their working hours are shown as Billable).
-	bool ClientLocation = false
+	bool ClientLocation = false,
+	// TEAM AND SKILLS (Dec 2026): on an employee row - shown under the name and matched by the search.
+	string? Team = null,
+	string? Skills = null
 );
 
 /// <summary>The full Reports screen payload — top KPIs plus all five rollup

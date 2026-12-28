@@ -19,7 +19,10 @@ namespace Meridian.Application.DTOs
 	/// picked by the employee per timesheet line) - the same editor shown on
 	/// the Add Employee form. Pass null/empty to skip (allocations can always
 	/// be added later from the Resources tab).</summary>
-	IReadOnlyList<EmployeeProjectAllocationInput>? Allocations = null
+	IReadOnlyList<EmployeeProjectAllocationInput>? Allocations = null,
+	// TEAM AND SKILLS (Dec 2026): both optional. Skills = comma-separated.
+	string? Team = null,
+	string? Skills = null
 	);
 
 	public record SetPrimaryAccountRequest(int? AccountId);
@@ -35,7 +38,10 @@ namespace Meridian.Application.DTOs
 		int DepartmentId,
 		string ManagerEmployeeCode,
 		// CLIENT LOCATION (Dec 2026): null = leave unchanged.
-		bool? IsAtClientLocation = null
+		bool? IsAtClientLocation = null,
+		// TEAM AND SKILLS (Dec 2026): null = leave unchanged, "" = clear. Skills = comma-separated.
+		string? Team = null,
+		string? Skills = null
 	);
 
 	/// <summary>Replaces an employee's full set of Project allocations in one

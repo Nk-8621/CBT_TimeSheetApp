@@ -35,6 +35,12 @@ public class Employee
     /// timesheet here, left out of Reports, Team Compliance, Effective Hours
     /// and reminder emails. Column added by "Claude outputs/55_add_client_location.sql".</summary>
     public bool IsAtClientLocation { get; set; }
+
+    /// <summary>TEAM AND SKILLS (Dec 2026): optional, set by admins in Master Data. Team is
+    /// the tech team inside the department (e.g. ".NET"); Skills is a comma-separated list
+    /// (e.g. ".NET, React, SQL"). Columns added by "Claude outputs/61_add_employee_team_skills.sql".</summary>
+    public string? Team { get; set; }
+    public string? Skills { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
 

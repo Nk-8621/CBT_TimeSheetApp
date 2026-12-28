@@ -17,6 +17,8 @@ public class EmployeeConfiguration : IEntityTypeConfiguration<Employee>
         builder.Property(e => e.Grade).HasMaxLength(5);
         builder.Property(e => e.JobTitleRaw).HasMaxLength(200).IsRequired();
         builder.Property(e => e.Email).HasMaxLength(256);
+        builder.Property(e => e.Team).HasMaxLength(100);   // TEAM AND SKILLS (Dec 2026)
+        builder.Property(e => e.Skills).HasMaxLength(500); // comma-separated
         builder.HasIndex(e => e.EmployeeCode).IsUnique();
         builder.HasIndex(e => e.EntraObjectId).IsUnique();
 

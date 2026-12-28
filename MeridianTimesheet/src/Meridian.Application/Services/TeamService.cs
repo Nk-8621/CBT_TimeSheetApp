@@ -98,7 +98,8 @@ public class TeamService(
 				dayTypeDtos.Select(d => d.RequestType).ToArray(), capacity,
 				billable, partialBillable, nonBillable,
 				reminderSettings.IsExcluded(employee.EmployeeCode),
-				employee.ManagerEmployeeId is int mid && managerNameById.TryGetValue(mid, out var managerName) ? managerName : null
+				employee.ManagerEmployeeId is int mid && managerNameById.TryGetValue(mid, out var managerName) ? managerName : null,
+				employee.Team, employee.Skills // TEAM AND SKILLS (Dec 2026)
 			));
 		}
 		return rows.OrderBy(r => r.FullName).ToList();

@@ -410,8 +410,10 @@ public class ReportsService(
 					var notStartedCount = resourceRows?.Count(r => r.NotStarted) ?? 0;
 					// REPORT CLIENT LOCATION (Dec 2026)
 					var clientLocation = employeeLevel && clientIds.Contains(g.Key);
+					// TEAM AND SKILLS (Dec 2026): on employee rows, for the line under the name and the search.
+					var rowPerson = employeeLevel && employeeById.TryGetValue(g.Key, out var tp) ? tp : null;
 					return new ReportRollupRowDto(label, sub, total, billable, partialBillable, nonBillable, resources, resourceRows, employeeCode,
-						notStarted, notStartedCount, ClientLocation: clientLocation);
+						notStarted, notStartedCount, ClientLocation: clientLocation, Team: rowPerson?.Team, Skills: rowPerson?.Skills);
 				})
 				.OrderByDescending(r => r.TotalHours)
 				.ToList();

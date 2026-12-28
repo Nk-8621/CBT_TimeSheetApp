@@ -85,8 +85,37 @@ public class EmployeeService(IEmployeeRepository employeeRepository, IMasterData
 		employee.IsActive,
 		employee.PrimaryAccountId,
 		employee.Email,
-		employee.IsAtClientLocation
+		employee.IsAtClientLocation,
+		Team: employee.Team,
+		Skills: employee.Skills
 		);
+	}
+
+	// ---- TEAM AND SKILLS (Dec 2026) ----
+	private const int TeamMaxLength = 100;   // Carbynetech_Employee.Team
+	private const int SkillsMaxLength = 500; // Carbynetech_Employee.Skills
+
+	/// <summary>Trimmed team name, or null when empty.</summary>
+	private static string? CleanTeam(string? team)
+	{
+		var text = team?.Trim() ?? "";
+		if (text.Length == 0) return null;
+		if (text.Length > TeamMaxLength) throw new BusinessRuleException($"Team can be at most {TeamMaxLength} characters.");
+		return text;
+	}
+
+	/// <summary>Skills saved one way: trimmed, empty and repeated ones dropped (any case),
+	/// joined with ", " - e.g. " react,SQL , React" -> "react, SQL". Null when none.</summary>
+	private static string? CleanSkills(string? skills)
+	{
+		var list = (skills ?? "")
+			.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+			.Distinct(StringComparer.OrdinalIgnoreCase)
+			.ToList();
+		if (list.Count == 0) return null;
+		var text = string.Join(", ", list);
+		if (text.Length > SkillsMaxLength) throw new BusinessRuleException($"Skills can be at most {SkillsMaxLength} characters in all.");
+		return text;
 	}
 
 	public async Task<EmployeeDto> CreateEmployeeAsync(CreateEmployeeRequest request, CancellationToken ct = default)
@@ -142,6 +171,8 @@ public class EmployeeService(IEmployeeRepository employeeRepository, IMasterData
 			// CREATED DATE (Dec 2026): was never set here, so employees added from
 			// Master Data were saved with 0001-01-01. Resource Utilisation uses it.
 			CreatedAt = DateTime.UtcNow,
+			Team = CleanTeam(request.Team),       // TEAM AND SKILLS (Dec 2026)
+			Skills = CleanSkills(request.Skills),
 		};
 
 		await employeeRepository.AddAsync(employee, ct);
@@ -206,6 +237,8 @@ public class EmployeeService(IEmployeeRepository employeeRepository, IMasterData
 		employee.DepartmentId = request.DepartmentId;
 		employee.ManagerEmployeeId = manager.EmployeeId;
 		if (request.IsAtClientLocation is bool atClient) employee.IsAtClientLocation = atClient; // CLIENT LOCATION (Dec 2026)
+		if (request.Team is not null) employee.Team = CleanTeam(request.Team);         // TEAM AND SKILLS (Dec 2026)
+		if (request.Skills is not null) employee.Skills = CleanSkills(request.Skills);
 		employee.UpdatedAt = DateTime.UtcNow;
 
 		await employeeRepository.SaveChangesAsync(ct);
