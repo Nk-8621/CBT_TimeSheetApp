@@ -32,7 +32,11 @@ public interface IReportsService
 		DateOnly? toDate = null,
 		// REPORT CLIENT LOCATION (Dec 2026): people at a client location in the caller's scope -
 		// shown with their working hours as Billable. Null/empty = none (as before).
-		IReadOnlyList<int>? clientLocationIds = null);
+		IReadOnlyList<int>? clientLocationIds = null,
+		// REPORT CLIENT / PROJECT FILTER (Dec 2026): only that client's / project's hours and
+		// people. Null = all (as before). The employee filter is applied to employeeIds.
+		int? accountId = null,
+		int? projectId = null);
 
 	/// <summary>REPORT TASK DETAILS (Dec 2026): every task line behind the
 	/// report, with exactly the same filters as GetSummaryAsync (employees,
@@ -45,7 +49,10 @@ public interface IReportsService
 		string approvalStatus,
 		CancellationToken ct = default,
 		DateOnly? fromDate = null,
-		DateOnly? toDate = null);
+		DateOnly? toDate = null,
+		// REPORT CLIENT / PROJECT FILTER (Dec 2026)
+		int? accountId = null,
+		int? projectId = null);
 
 	/// <summary>REPORT NOT STARTED (Dec 2026): one line per person per week in the
 	/// range with nothing logged and no timesheet (Not Started), for the Task details
@@ -57,5 +64,9 @@ public interface IReportsService
 		DateOnly weekFrom,
 		DateOnly weekTo,
 		int? departmentId,
-		CancellationToken ct = default);
+		CancellationToken ct = default,
+		// REPORT CLIENT / PROJECT FILTER (Dec 2026): only people allocated to that client /
+		// project that week.
+		int? accountId = null,
+		int? projectId = null);
 }

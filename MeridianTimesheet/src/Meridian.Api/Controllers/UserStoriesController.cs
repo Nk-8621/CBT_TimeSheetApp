@@ -33,12 +33,12 @@ public class UserStoriesController(IUserStoryService userStoryService, ICurrentU
 		return Ok(await userStoryService.UpdateAsync(employeeCode, userStoryId, request, ct));
 	}
 
-	/// <summary>Deletes a story with no tasks in any week (400 if it has tasks).</summary>
+	/// <summary>Deletes a story with no tasks in any week (400 if it has tasks). REMOVE FROM WEEK
+	/// (Dec 2026): with ?weekStart=, a story with tasks only in other weeks is taken off that week.</summary>
 	[HttpDelete("{employeeCode}/{userStoryId:int}")]
-	public async Task<IActionResult> Delete(string employeeCode, int userStoryId, CancellationToken ct)
+	public async Task<IActionResult> Delete(string employeeCode, int userStoryId, CancellationToken ct, [FromQuery] DateOnly? weekStart = null)
 	{
 		if (EnsureSelfOrAdmin(employeeCode) is IActionResult denied) return denied;
-		await userStoryService.DeleteAsync(employeeCode, userStoryId, ct);
-		return NoContent();
+		return Ok(await userStoryService.DeleteAsync(employeeCode, userStoryId, weekStart, ct));
 	}
 }

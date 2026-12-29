@@ -13,6 +13,11 @@ public record UserStoryDto(
 	int TaskCount
 );
 
+/// <summary>REMOVE FROM WEEK (Dec 2026): what the delete button did. Deleted = the story is gone
+/// (it had no tasks). Otherwise it was only taken off the selected week: it had tasks in other
+/// weeks, so its dates now cover just those weeks - StartDate / EndDate are its new dates.</summary>
+public record DeleteUserStoryResultDto(bool Deleted, DateOnly? StartDate = null, DateOnly? EndDate = null);
+
 /// <summary>ProjectId is required for an employee who is allocated to
 /// projects. An employee with no allocated projects (e.g. HR, Sales) sends
 /// null - the story then goes to his department's "Internal Work" project.

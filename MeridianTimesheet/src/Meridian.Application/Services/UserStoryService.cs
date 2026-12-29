@@ -99,7 +99,7 @@ public class UserStoryService(
 		return ToDto(story, taskCounts.GetValueOrDefault(story.UserStoryId));
 	}
 
-	public async Task DeleteAsync(string employeeCode, int userStoryId, CancellationToken ct = default)
+	public async Task<DeleteUserStoryResultDto> DeleteAsync(string employeeCode, int userStoryId, DateOnly? weekStart = null, CancellationToken ct = default)
 	{
 		var employee = await RequireEmployeeAsync(employeeCode, ct);
 		var story = await userStoryRepository.GetByIdAsync(userStoryId, ct)
@@ -108,12 +108,37 @@ public class UserStoryService(
 			throw new BusinessRuleException("This user story belongs to another employee.");
 
 		// Only an unused story can go - hours already logged under it stay safe.
-		var taskCounts = await userStoryRepository.GetTaskCountsAsync(employee.EmployeeId, ct);
-		if (taskCounts.GetValueOrDefault(story.UserStoryId) > 0)
+		var taskWeeks = await userStoryRepository.GetTaskWeeksAsync(story.UserStoryId, ct);
+		if (taskWeeks.Count == 0)
+		{
+			userStoryRepository.Remove(story);
+			await userStoryRepository.SaveChangesAsync(ct);
+			return new DeleteUserStoryResultDto(true);
+		}
+		if (weekStart is not DateOnly selectedDay)
 			throw new BusinessRuleException($"\"{story.Name}\" has tasks logged under it - remove its tasks first, then delete the story.");
 
-		userStoryRepository.Remove(story);
+		// REMOVE FROM WEEK (Dec 2026): no tasks in the selected week, but tasks in other weeks - take
+		// it off this week only. Its dates shrink to the weeks it has tasks in (Monday of the first
+		// to Sunday of the last), kept inside the project's dates. No task or hour is touched.
+		var selectedWeek = selectedDay.AddDays(-(((int)selectedDay.DayOfWeek + 6) % 7)); // that week's Monday
+		if (taskWeeks.Contains(selectedWeek))
+			throw new BusinessRuleException($"\"{story.Name}\" has tasks in this week - remove them first, then delete the story.");
+		var firstWeek = taskWeeks[0];
+		var lastWeek = taskWeeks[^1];
+		if (selectedWeek > firstWeek && selectedWeek < lastWeek)
+			throw new BusinessRuleException($"\"{story.Name}\" has tasks in weeks before and after this one ({firstWeek:dd MMM} and {lastWeek.AddDays(6):dd MMM yyyy}), so it can't be removed from this week only.");
+
+		var newStart = firstWeek;
+		var newEnd = lastWeek.AddDays(6);
+		if (story.Project?.StartDate is DateOnly projectStart && newStart < projectStart) newStart = projectStart;
+		if (story.Project?.EndDate is DateOnly projectEnd && newEnd > projectEnd) newEnd = projectEnd;
+		if (newEnd < newStart) newEnd = newStart;
+
+		story.StartDate = newStart;
+		story.EndDate = newEnd;
 		await userStoryRepository.SaveChangesAsync(ct);
+		return new DeleteUserStoryResultDto(false, newStart, newEnd);
 	}
 
 	/// <summary>The project the employee picked: it must be active and one he

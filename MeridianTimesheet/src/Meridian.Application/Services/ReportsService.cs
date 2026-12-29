@@ -43,7 +43,8 @@ public class ReportsService(
 	/// sheet's total matches the other sheets. GetSummaryAsync is unchanged.</summary>
 	public async Task<IReadOnlyList<ReportTaskLineDto>> GetTaskDetailsAsync(
 		IReadOnlyList<int> employeeIds, DateOnly weekFrom, DateOnly weekTo, int? departmentId, string approvalStatus,
-		CancellationToken ct = default, DateOnly? fromDate = null, DateOnly? toDate = null)
+		CancellationToken ct = default, DateOnly? fromDate = null, DateOnly? toDate = null,
+		int? accountId = null, int? projectId = null)
 	{
 		var statusSet = StatusSets.TryGetValue(approvalStatus, out var s) ? s : StatusSets["all"];
 
@@ -83,6 +84,9 @@ public class ReportsService(
 					if (hours == 0) continue;
 					if (!projectById.TryGetValue(entry.ProjectId, out var project)) continue;
 					if (!accountById.TryGetValue(project.AccountId, out var account)) continue;
+					// REPORT CLIENT / PROJECT FILTER (Dec 2026)
+					if (accountId is int lineAccount && account.AccountId != lineAccount) continue;
+					if (projectId is int lineProject && entry.ProjectId != lineProject) continue;
 					// REPORT DEPARTMENT (Dec 2026): department = the employee's own (main)
 					// department, not the customer's. To revert: use account.DepartmentId here.
 					var employeeDeptId = employeeById.TryGetValue(employeeId, out var emp) ? emp.DepartmentId : 0;
@@ -135,11 +139,23 @@ public class ReportsService(
 	}
 
 	public async Task<IReadOnlyList<ReportTaskLineDto>> GetNotStartedLinesAsync(
-		IReadOnlyList<int> employeeIds, DateOnly weekFrom, DateOnly weekTo, int? departmentId, CancellationToken ct = default)
+		IReadOnlyList<int> employeeIds, DateOnly weekFrom, DateOnly weekTo, int? departmentId, CancellationToken ct = default,
+		int? accountId = null, int? projectId = null)
 	{
 		var deptById = (await masterDataRepository.GetDepartmentsAsync(ct)).ToDictionary(d => d.DepartmentId);
 		// REPORT NOT STARTED (Dec 2026): the same rule as the Department / Customer / Project views.
 		var notStarted = await FindNotStartedAsync(employeeIds, weekFrom, weekTo, departmentId, ct);
+		// REPORT CLIENT / PROJECT FILTER (Dec 2026): only people allocated to that client / project,
+		// with the project running that week - the same rule as the screen's Customer / Project tabs.
+		if (accountId is not null || projectId is not null)
+		{
+			var filterProjects = (await masterDataRepository.GetProjectsWithAllocationsAsync(ct))
+				.Where(p => (accountId is not int fa || p.AccountId == fa) && (projectId is not int fp || p.ProjectId == fp))
+				.SelectMany(p => p.EmployeeAllocations.Select(a => (a.EmployeeId, Project: p)))
+				.ToLookup(x => x.EmployeeId, x => x.Project);
+			notStarted = notStarted.Where(n => filterProjects[n.Employee.EmployeeId].Any(p =>
+				(p.StartDate is not DateOnly ps || ps <= n.Week.AddDays(6)) && (p.EndDate is not DateOnly pe || pe >= n.Week))).ToList();
+		}
 
 		var lines = new List<ReportTaskLineDto>();
 		foreach (var (e, week) in notStarted)
@@ -242,7 +258,8 @@ public class ReportsService(
 
 	public async Task<ReportsSummaryDto> GetSummaryAsync(
 		IReadOnlyList<int> employeeIds, DateOnly weekFrom, DateOnly weekTo, int? departmentId, string approvalStatus, CancellationToken ct = default,
-		DateOnly? fromDate = null, DateOnly? toDate = null, IReadOnlyList<int>? clientLocationIds = null)
+		DateOnly? fromDate = null, DateOnly? toDate = null, IReadOnlyList<int>? clientLocationIds = null,
+		int? accountId = null, int? projectId = null)
 	{
 		var statusSet = StatusSets.TryGetValue(approvalStatus, out var s) ? s : StatusSets["all"];
 
@@ -298,6 +315,13 @@ public class ReportsService(
 			}
 		}
 
+		// REPORT CLIENT / PROJECT FILTER (Dec 2026): with a client or project picked, only its hours
+		// and its people count everywhere below (cards, tabs, Total hours). Not Started and
+		// client-location people are kept only under that client / project.
+		var filtered = accountId is not null || projectId is not null;
+		bool MatchesFilter(Contribution c) => (accountId is not int fa || c.AccountId == fa) && (projectId is not int fp || c.ProjectId == fp);
+		if (filtered) contributions = contributions.Where(MatchesFilter).ToList();
+
 		// REPORT NOT STARTED (Dec 2026): people with nothing logged for a week are shown with
 		// 0 h under their department and under every project they're allocated to that runs
 		// that week (and its customer) - not when the report is filtered to Approved only.
@@ -323,6 +347,12 @@ public class ReportsService(
 				foreach (var p in running)
 					notStartedContributions.Add(new Contribution(notStartedEmployee.DepartmentId, p.AccountId, p.ProjectId, 0, 0, notStartedEmployee.EmployeeId, "", 0m));
 			}
+		}
+
+		if (filtered)
+		{
+			notStartedContributions = notStartedContributions.Where(MatchesFilter).ToList();
+			notStartedIds = notStartedContributions.Select(c => c.EmployeeId).ToHashSet();
 		}
 
 		// REPORT CLIENT LOCATION (Dec 2026): people at a client location fill no timesheet and are
@@ -379,6 +409,15 @@ public class ReportsService(
 					}
 				}
 			}
+		}
+
+		// REPORT CLIENT / PROJECT FILTER (Dec 2026): a client-location person counts only with their
+		// share under that client / project - that share is also their Total hours.
+		if (filtered)
+		{
+			clientContributions = clientContributions.Where(MatchesFilter).ToList();
+			clientIds = clientContributions.Select(c => c.EmployeeId).ToHashSet();
+			clientHoursById = clientContributions.GroupBy(c => c.EmployeeId).ToDictionary(g => g.Key, g => g.Sum(c => c.Hours));
 		}
 
 		// How an employee is labelled - used by the Resource-wise list and by
@@ -464,12 +503,14 @@ public class ReportsService(
 		var reportingIds = contributions.Select(c => c.EmployeeId).ToHashSet();
 		reportingIds.UnionWith(clientIds); // REPORT CLIENT LOCATION (Dec 2026)
 		var expectedIds = new HashSet<int>(reportingIds);
+		// REPORT CLIENT / PROJECT FILTER (Dec 2026): with a filter, only the people under it.
+		if (filtered) expectedIds.UnionWith(notStartedIds);
 		// A deactivated person is counted only for weeks they have data in - the same
 		// rule Team Compliance uses (any task line or timesheet record that week).
 		var hadDataIds = rangeEntries.Select(x => x.EmployeeId)
 			.Concat(rangeWeekRecords.Select(x => x.EmployeeId))
 			.ToHashSet();
-		foreach (var id in employeeIds)
+		foreach (var id in filtered ? Array.Empty<int>() : employeeIds)
 		{
 			if (!employeeById.TryGetValue(id, out var e)) continue;
 			if (!e.IsActive && !hadDataIds.Contains(id)) continue;
@@ -497,9 +538,10 @@ public class ReportsService(
 				&& (departmentId is not int availableDept || person.DepartmentId == availableDept)
 				&& AccessControlService.RequiresTimesheet(person);
 			var inReport = reportPeople.Contains(availableId);
+			if (filtered) countsAvailable = countsAvailable && inReport; // REPORT CLIENT / PROJECT FILTER (Dec 2026)
 			// TOTAL HOURS IN THE TABS (Dec 2026): every active person in the department filter (they make
 			// up their department's Total), plus everyone shown in the report.
-			var countsPeriod = inReport || (person.IsActive && (departmentId is not int periodDept || person.DepartmentId == periodDept));
+			var countsPeriod = inReport || (!filtered && person.IsActive && (departmentId is not int periodDept || person.DepartmentId == periodDept));
 			if (!countsAvailable && !countsPeriod) continue;
 			var addedOn = DateOnly.FromDateTime(person.CreatedAt);
 			foreach (var availableWeek in weeksInRange)

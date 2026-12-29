@@ -14,9 +14,11 @@ public interface IUserStoryService
 	/// outside the new dates are kept as they are (history).</summary>
 	Task<UserStoryDto> UpdateAsync(string employeeCode, int userStoryId, UpdateUserStoryRequest request, CancellationToken ct = default);
 
-	/// <summary>Deletes a story that has no tasks in any week. A story with
-	/// tasks can't be deleted - its tasks have to be removed first.</summary>
-	Task DeleteAsync(string employeeCode, int userStoryId, CancellationToken ct = default);
+	/// <summary>Deletes a story that has no tasks in any week. REMOVE FROM WEEK (Dec 2026): with
+	/// weekStart, a story that has no tasks in that week but has tasks in other weeks is taken off
+	/// that week instead - its dates shrink to the weeks it has tasks in. A story with tasks in
+	/// that week (or in weeks both before and after it) can't be removed.</summary>
+	Task<DeleteUserStoryResultDto> DeleteAsync(string employeeCode, int userStoryId, DateOnly? weekStart = null, CancellationToken ct = default);
 
 	// ---- PROJECT STORIES (Nov 2026) ----
 	/// <summary>Projects the user can add story names for, with their names:

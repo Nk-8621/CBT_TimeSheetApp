@@ -16,6 +16,9 @@ public interface IUserStoryRepository
 	/// employee's stories. Stories with no tasks are not in the dictionary.</summary>
 	Task<Dictionary<int, int>> GetTaskCountsAsync(int employeeId, CancellationToken ct = default);
 
+	/// <summary>REMOVE FROM WEEK (Dec 2026): the weeks (Mondays) one story has tasks in, oldest first.</summary>
+	Task<IReadOnlyList<DateOnly>> GetTaskWeeksAsync(int userStoryId, CancellationToken ct = default);
+
 	// ---- PROJECT STORIES (Nov 2026): story names a manager adds for a project ----
 	/// <summary>All story names (open and closed) of these projects, CreatedBy loaded.</summary>
 	Task<IReadOnlyList<ProjectStoryName>> GetProjectStoryNamesAsync(IReadOnlyCollection<int> projectIds, CancellationToken ct = default);

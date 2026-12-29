@@ -38,6 +38,15 @@ public class UserStoryRepository(MeridianDbContext db) : IUserStoryRepository
 			.Select(g => new { UserStoryId = g.Key, Count = g.Count() })
 			.ToDictionaryAsync(x => x.UserStoryId, x => x.Count, ct);
 
+	// REMOVE FROM WEEK (Dec 2026)
+	public async Task<IReadOnlyList<DateOnly>> GetTaskWeeksAsync(int userStoryId, CancellationToken ct = default) =>
+		await db.TimeEntries
+			.Where(t => t.UserStoryId == userStoryId)
+			.Select(t => t.WeekStartDate)
+			.Distinct()
+			.OrderBy(w => w)
+			.ToListAsync(ct);
+
 	// ---- PROJECT STORIES (Nov 2026) ----
 	public async Task<IReadOnlyList<ProjectStoryName>> GetProjectStoryNamesAsync(IReadOnlyCollection<int> projectIds, CancellationToken ct = default) =>
 		await db.ProjectStoryNames
