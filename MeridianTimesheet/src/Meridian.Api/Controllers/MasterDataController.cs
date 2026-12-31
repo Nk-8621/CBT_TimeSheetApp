@@ -58,6 +58,12 @@ public class MasterDataController(IMasterDataService masterDataService, ICurrent
 		return Ok(await masterDataService.GetProjectTypesWithTemplatesAsync(ct));
 	}
 
+	// PROJECT STAGE (Dec 2026): HR's stages per project type, for the
+	// Project stage dropdown and the Project Templates screen.
+	[HttpGet("project-types/stages")]
+	public async Task<IActionResult> GetProjectTypeStages([FromQuery] int? projectTypeId, CancellationToken ct) =>
+		Ok(await masterDataService.GetProjectTypeStagesAsync(projectTypeId, ct));
+
 	[HttpGet("project-types/{projectTypeId:int}/template")]
 	public async Task<IActionResult> GetProjectTypeWithTemplate(int projectTypeId, CancellationToken ct) =>
 		Ok(await masterDataService.GetProjectTypeWithTemplateAsync(projectTypeId, ct));
@@ -321,6 +327,30 @@ public class MasterDataController(IMasterDataService masterDataService, ICurrent
 	{
 		if (!currentUser.IsAdmin) return Forbid();
 		await masterDataService.DeleteTaskTemplateAsync(id, ct);
+		return NoContent();
+	}
+
+	// ---- PROJECT STAGE (Dec 2026): stage management (Admin only) ----
+
+	[HttpPost("project-types/stages")]
+	public async Task<IActionResult> CreateProjectTypeStage([FromBody] CreateProjectTypeStageRequest request, CancellationToken ct)
+	{
+		if (!currentUser.IsAdmin) return Forbid();
+		return Ok(await masterDataService.CreateProjectTypeStageAsync(request, ct));
+	}
+
+	[HttpPut("project-types/stages/{id:int}")]
+	public async Task<IActionResult> UpdateProjectTypeStage(int id, [FromBody] UpdateProjectTypeStageRequest request, CancellationToken ct)
+	{
+		if (!currentUser.IsAdmin) return Forbid();
+		return Ok(await masterDataService.UpdateProjectTypeStageAsync(id, request, ct));
+	}
+
+	[HttpDelete("project-types/stages/{id:int}")]
+	public async Task<IActionResult> DeleteProjectTypeStage(int id, CancellationToken ct)
+	{
+		if (!currentUser.IsAdmin) return Forbid();
+		await masterDataService.DeleteProjectTypeStageAsync(id, ct);
 		return NoContent();
 	}
 }

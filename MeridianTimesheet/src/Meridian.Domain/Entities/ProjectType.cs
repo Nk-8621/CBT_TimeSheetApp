@@ -18,4 +18,6 @@ public class ProjectType
     public required string Name { get; set; }
 
     public ICollection<ProjectTypeModuleTemplate> ModuleTemplates { get; set; } = new List<ProjectTypeModuleTemplate>();
+    /// <summary>PROJECT STAGE (Dec 2026): HR's stages for this methodology.</summary>
+    public ICollection<ProjectTypeStage> Stages { get; set; } = new List<ProjectTypeStage>();
 }

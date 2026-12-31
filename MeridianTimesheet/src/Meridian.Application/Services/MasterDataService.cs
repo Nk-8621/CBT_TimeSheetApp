@@ -131,7 +131,11 @@ public class MasterDataService(IMasterDataRepository repository, ITimeEntryRepos
 				_ = await repository.GetProjectTypeByIdAsync(replacementId, ct)
 					?? throw new EntityNotFoundException(nameof(ProjectType), replacementId);
 
-				foreach (var project in referencingProjects) project.ProjectTypeId = replacementId;
+				foreach (var project in referencingProjects)
+				{
+					project.ProjectTypeId = replacementId;
+					project.ProjectStageId = null; // PROJECT STAGE (Dec 2026): stages belong to the old type
+				}
 				foreach (var module in referencingModules) module.ProjectTypeId = replacementId;
 			}
 			else
@@ -209,6 +213,98 @@ public class MasterDataService(IMasterDataRepository repository, ITimeEntryRepos
 		repository.RemoveTaskTemplate(template);
 		await repository.SaveChangesAsync(ct);
 	}
+
+	// ---- PROJECT STAGE (Dec 2026): HR's stages per Project Type ----
+
+	private const int StageNameMaxLength = 150;
+	private const int StageDescriptionMaxLength = 500;
+
+	public async Task<IReadOnlyList<ProjectTypeStageDto>> GetProjectTypeStagesAsync(int? projectTypeId = null, CancellationToken ct = default)
+	{
+		var stages = await repository.GetProjectTypeStagesAsync(projectTypeId, ct);
+		return stages.Select(ToDto).ToList();
+	}
+
+	public async Task<ProjectTypeStageDto> CreateProjectTypeStageAsync(CreateProjectTypeStageRequest request, CancellationToken ct = default)
+	{
+		_ = await repository.GetProjectTypeByIdAsync(request.ProjectTypeId, ct)
+			?? throw new EntityNotFoundException(nameof(ProjectType), request.ProjectTypeId);
+
+		var name = CleanStageName(request.Name);
+		var stages = await repository.GetProjectTypeStagesAsync(request.ProjectTypeId, ct);
+		if (stages.Any(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase)))
+			throw new BusinessRuleException($"This project type already has a stage called \"{name}\".");
+
+		var stage = new ProjectTypeStage
+		{
+			ProjectTypeId = request.ProjectTypeId,
+			Name = name,
+			Description = CleanStageDescription(request.Description),
+			SortOrder = request.SortOrder ?? (stages.Count == 0 ? 1 : stages.Max(s => s.SortOrder) + 1),
+		};
+		await repository.AddProjectTypeStageAsync(stage, ct);
+		await repository.SaveChangesAsync(ct);
+		return ToDto(stage);
+	}
+
+	public async Task<ProjectTypeStageDto> UpdateProjectTypeStageAsync(int stageId, UpdateProjectTypeStageRequest request, CancellationToken ct = default)
+	{
+		var stage = await repository.GetProjectTypeStageByIdAsync(stageId, ct)
+			?? throw new EntityNotFoundException(nameof(ProjectTypeStage), stageId);
+
+		if (request.Name is not null)
+		{
+			var name = CleanStageName(request.Name);
+			var stages = await repository.GetProjectTypeStagesAsync(stage.ProjectTypeId, ct);
+			if (stages.Any(s => s.ProjectTypeStageId != stageId && string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase)))
+				throw new BusinessRuleException($"This project type already has a stage called \"{name}\".");
+			stage.Name = name;
+		}
+		if (request.Description is not null) stage.Description = CleanStageDescription(request.Description);
+		if (request.SortOrder is int sort) stage.SortOrder = sort;
+
+		await repository.SaveChangesAsync(ct);
+		return ToDto(stage);
+	}
+
+	/// <summary>A stage that a project is currently at can't be removed -
+	/// the error names those projects so admin can move them first.</summary>
+	public async Task DeleteProjectTypeStageAsync(int stageId, CancellationToken ct = default)
+	{
+		var stage = await repository.GetProjectTypeStageByIdAsync(stageId, ct)
+			?? throw new EntityNotFoundException(nameof(ProjectTypeStage), stageId);
+
+		var usedBy = await repository.GetProjectNamesUsingStageAsync(stageId, ct);
+		if (usedBy.Count > 0)
+		{
+			var names = string.Join(", ", usedBy.Take(5)) + (usedBy.Count > 5 ? $" and {usedBy.Count - 5} more" : "");
+			throw new BusinessRuleException($"Stage \"{stage.Name}\" is set on {usedBy.Count} project(s): {names}. Change their stage first.");
+		}
+
+		repository.RemoveProjectTypeStage(stage);
+		await repository.SaveChangesAsync(ct);
+	}
+
+	private static string CleanStageName(string? raw)
+	{
+		var name = (raw ?? "").Trim();
+		if (name.Length == 0) throw new BusinessRuleException("Enter the stage name.");
+		if (name.Length > StageNameMaxLength) throw new BusinessRuleException($"Stage name can be at most {StageNameMaxLength} characters.");
+		return name;
+	}
+
+	/// <summary>Blank = no description.</summary>
+	private static string? CleanStageDescription(string? raw)
+	{
+		var description = raw?.Trim();
+		if (string.IsNullOrEmpty(description)) return null;
+		if (description.Length > StageDescriptionMaxLength)
+			throw new BusinessRuleException($"Stage description can be at most {StageDescriptionMaxLength} characters.");
+		return description;
+	}
+
+	private static ProjectTypeStageDto ToDto(ProjectTypeStage s) =>
+		new(s.ProjectTypeStageId, s.ProjectTypeId, s.Name, s.Description, s.SortOrder);
 
 	// ---- Department ----
 
@@ -343,10 +439,12 @@ public class MasterDataService(IMasterDataRepository repository, ITimeEntryRepos
 		_ = await repository.GetAccountByIdAsync(request.AccountId, ct)
 			?? throw new EntityNotFoundException(nameof(Account), request.AccountId);
 
-		ProjectType? projectType = null;
 		if (request.ProjectTypeId is int typeId)
-			projectType = await repository.GetProjectTypeWithTemplatesByIdAsync(typeId, ct)
+			_ = await repository.GetProjectTypeByIdAsync(typeId, ct)
 				?? throw new EntityNotFoundException(nameof(ProjectType), typeId);
+		// PROJECT STAGE (Dec 2026): optional, must be one of the type's stages.
+		if (request.ProjectStageId is int stageId)
+			await RequireStageOfTypeAsync(stageId, request.ProjectTypeId, ct);
 
 		var project = new Project
 		{
@@ -366,18 +464,14 @@ public class MasterDataService(IMasterDataRepository repository, ITimeEntryRepos
 			DeliveryHeadEmployeeId = request.DeliveryHeadEmployeeId,
 			StartDate = request.StartDate,
 			EndDate = request.EndDate,
+			ProjectStageId = request.ProjectStageId,
 		};
 		await repository.AddProjectAsync(project, ct);
-		await repository.SaveChangesAsync(ct); // populates project.ProjectId before a module can reference it
+		await repository.SaveChangesAsync(ct);
 
-		// A brand-new project has zero existing Modules, so "merge the
-		// template in" and "generate from the template" are the same
-		// operation - no need for a separate generate-only code path.
-		if (projectType is not null)
-		{
-			await MergeModulesFromTemplateAsync(project, projectType, ct);
-			await repository.SaveChangesAsync(ct);
-		}
+		// PROJECT STAGE (Dec 2026): no Modules/Tasks are generated from the
+		// type's template any more. Story entries create the project's
+		// "General" module/task the first time they need it.
 
 		var created = await repository.GetProjectByIdAsync(project.ProjectId, ct) ?? project;
 		return ToDto(created);
@@ -431,12 +525,22 @@ public class MasterDataService(IMasterDataRepository repository, ITimeEntryRepos
 		// created without one). Once set, this can never change it again -
 		// the Module/Task template has already been applied and shouldn't
 		// silently change out from under an in-flight project.
+		// PROJECT STAGE (Dec 2026): no longer merges the type's template
+		// Modules/Tasks in.
 		if (request.ProjectTypeId is int newTypeId && project.ProjectTypeId is null)
 		{
-			var projectType = await repository.GetProjectTypeWithTemplatesByIdAsync(newTypeId, ct)
+			_ = await repository.GetProjectTypeByIdAsync(newTypeId, ct)
 				?? throw new EntityNotFoundException(nameof(ProjectType), newTypeId);
 			project.ProjectTypeId = newTypeId;
-			await MergeModulesFromTemplateAsync(project, projectType, ct);
+		}
+
+		// PROJECT STAGE (Dec 2026): checked against the project's type (after
+		// any type set just above).
+		if (request.ClearProjectStage) project.ProjectStageId = null;
+		else if (request.ProjectStageId is int newStageId)
+		{
+			await RequireStageOfTypeAsync(newStageId, project.ProjectTypeId, ct);
+			project.ProjectStageId = newStageId;
 		}
 
 		await repository.SaveChangesAsync(ct);
@@ -1022,6 +1126,18 @@ public class MasterDataService(IMasterDataRepository repository, ITimeEntryRepos
 			throw new BusinessRuleException("The project's end date can't be before its start date.");
 	}
 
+	/// <summary>PROJECT STAGE (Dec 2026): the stage must exist and belong to
+	/// the project's own type.</summary>
+	private async Task RequireStageOfTypeAsync(int stageId, int? projectTypeId, CancellationToken ct)
+	{
+		var stage = await repository.GetProjectTypeStageByIdAsync(stageId, ct)
+			?? throw new EntityNotFoundException(nameof(ProjectTypeStage), stageId);
+		if (projectTypeId is null)
+			throw new BusinessRuleException("Pick the project type before its stage.");
+		if (stage.ProjectTypeId != projectTypeId)
+			throw new BusinessRuleException($"Stage \"{stage.Name}\" isn't one of this project type's stages.");
+	}
+
 	private static ProjectDto ToDto(Project p) => new(
 		p.ProjectId, p.AccountId, p.Code, p.Name, p.DefaultBillable, p.IsActive,
 		p.ProjectTypeId, p.ProjectType?.Name, p.ProjectTech, p.BillingType,
@@ -1029,7 +1145,8 @@ public class MasterDataService(IMasterDataRepository repository, ITimeEntryRepos
 		p.ProjectLeadEmployeeId, p.ProjectLeadEmployee?.FullName,
 		p.ProjectManagerEmployeeId, p.ProjectManagerEmployee?.FullName,
 		p.DeliveryHeadEmployeeId, p.DeliveryHeadEmployee?.FullName,
-		p.StartDate, p.EndDate);
+		p.StartDate, p.EndDate,
+		p.ProjectStageId, p.ProjectStage?.Name);
 
 	private static ModuleDto ToDto(Module m) => new(m.ModuleId, m.ProjectId, m.Name, m.ProjectTypeId, m.ProjectType?.Code);
 	private static WorkTaskDto ToDto(WorkTask t) => new(t.TaskId, t.ModuleId, t.Name);

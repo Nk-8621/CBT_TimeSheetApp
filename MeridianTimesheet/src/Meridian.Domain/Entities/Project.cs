@@ -26,6 +26,11 @@ public class Project
     /// only for projects created before this feature shipped.</summary>
     public int? ProjectTypeId { get; set; }
 
+    /// <summary>PROJECT STAGE (Dec 2026): the project's current stage, set by
+    /// admin - one of its ProjectType's stages. Optional; null on every
+    /// project created before this feature.</summary>
+    public int? ProjectStageId { get; set; }
+
     /// <summary>Free-text technology tag (e.g. "Digital IOT", "Analytics",
     /// "SAP Staffing", "MES") - no fixed list supplied, kept as free text.</summary>
     public string? ProjectTech { get; set; }
@@ -49,6 +54,7 @@ public class Project
 
     public Account? Account { get; set; }
     public ProjectType? ProjectType { get; set; }
+    public ProjectTypeStage? ProjectStage { get; set; }
     public Employee? ProjectLeadEmployee { get; set; }
     public Employee? ProjectManagerEmployee { get; set; }
     public Employee? DeliveryHeadEmployee { get; set; }

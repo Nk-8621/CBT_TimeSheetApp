@@ -15,7 +15,8 @@ public record ProjectDto(
 	int? ProjectLeadEmployeeId, string? ProjectLeadEmployeeName,
 	int? ProjectManagerEmployeeId, string? ProjectManagerEmployeeName,
 	int? DeliveryHeadEmployeeId, string? DeliveryHeadEmployeeName,
-	DateOnly? StartDate, DateOnly? EndDate);
+	DateOnly? StartDate, DateOnly? EndDate,
+	int? ProjectStageId = null, string? ProjectStageName = null);
 
 public record ModuleDto(int Id, int ProjectId, string Name, int? ProjectTypeId, string? ProjectTypeCode);
 public record WorkTaskDto(int Id, int ModuleId, string Name);
@@ -41,6 +42,14 @@ public record UpdateProjectTypeModuleTemplateRequest(string? Name, int? SortOrde
 public record CreateProjectTypeTaskTemplateRequest(int ProjectTypeModuleTemplateId, string Name, int SortOrder);
 public record UpdateProjectTypeTaskTemplateRequest(string? Name, int? SortOrder);
 
+// ---- PROJECT STAGE (Dec 2026): HR's stages per Project Type ----
+
+public record ProjectTypeStageDto(int Id, int ProjectTypeId, string Name, string? Description, int SortOrder);
+/// <summary>SortOrder left out = added at the end of that type's list.</summary>
+public record CreateProjectTypeStageRequest(int ProjectTypeId, string Name, string? Description = null, int? SortOrder = null);
+/// <summary>Null = unchanged. Description "" = clear it.</summary>
+public record UpdateProjectTypeStageRequest(string? Name, string? Description = null, int? SortOrder = null);
+
 // ---- Admin-only create/update requests (Master Data screen) ----
 
 /// <summary>WeekOffDays e.g. ["Sat", "Sun"]. Left out on create = Sat, Sun;
@@ -48,28 +57,32 @@ public record UpdateProjectTypeTaskTemplateRequest(string? Name, int? SortOrder)
 public record CreateAccountRequest(int DepartmentId, string Name, string AccountType, string[]? WeekOffDays = null);
 public record UpdateAccountRequest(int? DepartmentId, string? Name, string? AccountType, string[]? WeekOffDays = null);
 
-/// <summary>ProjectTypeId, if supplied, auto-generates the full real Module
-/// (Level-1) / Task (Level-2) tree from that type's template under the new
-/// project. Pass null/omit to create an empty project with no modules yet.</summary>
+/// <summary>PROJECT STAGE (Dec 2026): ProjectTypeId no longer generates
+/// Modules/Tasks from the type's template - a new project starts with none
+/// (story entries get their "General" module/task automatically).
+/// ProjectStageId is optional and must be one of that type's stages.</summary>
 public record CreateProjectRequest(
 	int AccountId, string Code, string Name, string DefaultBillable, int? ProjectTypeId,
 	string? ProjectTech = null, string? BillingType = null, string? CustomerPO = null, string? Notes = null,
 	int? ProjectLeadEmployeeId = null, int? ProjectManagerEmployeeId = null, int? DeliveryHeadEmployeeId = null,
-	DateOnly? StartDate = null, DateOnly? EndDate = null);
+	DateOnly? StartDate = null, DateOnly? EndDate = null,
+	int? ProjectStageId = null);
 
 /// <summary>ProjectTypeId is retroactive-classification-only - the backend
 /// applies it ONLY when the project currently has no ProjectTypeId (one
-/// created before this feature, or without one). The moment it's applied,
-/// that type's Modules/Tasks are merged in (see UpdateProjectAsync /
-/// SyncProjectModulesFromTemplateAsync). Once a project has a ProjectTypeId
-/// this can no longer change it - the backend silently ignores it then.</summary>
+/// created before this feature, or without one). Once a project has a
+/// ProjectTypeId this can no longer change it - the backend silently ignores
+/// it then. PROJECT STAGE (Dec 2026): setting a type no longer merges in its
+/// template Modules/Tasks. ProjectStageId null = unchanged;
+/// ClearProjectStage = remove the stage.</summary>
 public record UpdateProjectRequest(
 	int? AccountId, string? Code, string? Name, string? DefaultBillable, bool? IsActive,
 	int? ProjectTypeId = null,
 	string? ProjectTech = null, string? BillingType = null, string? CustomerPO = null, string? Notes = null,
 	bool? NeedsReview = null,
 	int? ProjectLeadEmployeeId = null, int? ProjectManagerEmployeeId = null, int? DeliveryHeadEmployeeId = null,
-	DateOnly? StartDate = null, DateOnly? EndDate = null, bool ClearEndDate = false);
+	DateOnly? StartDate = null, DateOnly? EndDate = null, bool ClearEndDate = false,
+	int? ProjectStageId = null, bool ClearProjectStage = false);
 
 public record CreateModuleRequest(int ProjectId, string Name, int? ProjectTypeId = null);
 public record UpdateModuleRequest(string? Name, int? ProjectTypeId = null);

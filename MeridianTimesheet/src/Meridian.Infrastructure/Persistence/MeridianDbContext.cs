@@ -20,6 +20,7 @@ public class MeridianDbContext(DbContextOptions<MeridianDbContext> options) : Db
     public DbSet<ProjectType> ProjectTypes => Set<ProjectType>();
     public DbSet<ProjectTypeModuleTemplate> ProjectTypeModuleTemplates => Set<ProjectTypeModuleTemplate>();
     public DbSet<ProjectTypeTaskTemplate> ProjectTypeTaskTemplates => Set<ProjectTypeTaskTemplate>();
+    public DbSet<ProjectTypeStage> ProjectTypeStages => Set<ProjectTypeStage>(); // PROJECT STAGE (Dec 2026)
     public DbSet<Module> Modules => Set<Module>();
     public DbSet<WorkTask> Tasks => Set<WorkTask>();
 
@@ -59,6 +60,7 @@ public class MeridianDbContext(DbContextOptions<MeridianDbContext> options) : Db
         modelBuilder.ApplyConfiguration(new ProjectTypeConfiguration());
         modelBuilder.ApplyConfiguration(new ProjectTypeModuleTemplateConfiguration());
         modelBuilder.ApplyConfiguration(new ProjectTypeTaskTemplateConfiguration());
+        modelBuilder.ApplyConfiguration(new ProjectTypeStageConfiguration()); // PROJECT STAGE (Dec 2026)
         modelBuilder.ApplyConfiguration(new ModuleConfiguration());
         modelBuilder.ApplyConfiguration(new WorkTaskConfiguration());
 

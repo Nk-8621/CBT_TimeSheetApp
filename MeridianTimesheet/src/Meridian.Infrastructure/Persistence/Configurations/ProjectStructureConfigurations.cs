@@ -34,6 +34,13 @@ public class ProjectConfiguration : IEntityTypeConfiguration<Project>
             .HasForeignKey(p => p.ProjectTypeId)
             .OnDelete(DeleteBehavior.SetNull);
 
+        // PROJECT STAGE (Dec 2026): Restrict - a stage in use can't be removed
+        // (the service checks first and says which projects use it).
+        builder.HasOne(p => p.ProjectStage)
+            .WithMany()
+            .HasForeignKey(p => p.ProjectStageId)
+            .OnDelete(DeleteBehavior.Restrict);
+
         builder.HasOne(p => p.ProjectLeadEmployee)
             .WithMany()
             .HasForeignKey(p => p.ProjectLeadEmployeeId)
@@ -75,6 +82,24 @@ public class ProjectTypeModuleTemplateConfiguration : IEntityTypeConfiguration<P
         builder.HasOne(t => t.ProjectType)
             .WithMany(pt => pt.ModuleTemplates)
             .HasForeignKey(t => t.ProjectTypeId)
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+/// <summary>PROJECT STAGE (Dec 2026) - table made by SQL script 63.</summary>
+public class ProjectTypeStageConfiguration : IEntityTypeConfiguration<ProjectTypeStage>
+{
+    public void Configure(EntityTypeBuilder<ProjectTypeStage> builder)
+    {
+        builder.ToTable("Carbynetech_ProjectTypeStage");
+        builder.HasKey(s => s.ProjectTypeStageId);
+        builder.Property(s => s.Name).HasMaxLength(150).IsRequired();
+        builder.Property(s => s.Description).HasMaxLength(500);
+        builder.HasIndex(s => new { s.ProjectTypeId, s.Name }).IsUnique();
+
+        builder.HasOne(s => s.ProjectType)
+            .WithMany(t => t.Stages)
+            .HasForeignKey(s => s.ProjectTypeId)
             .OnDelete(DeleteBehavior.Cascade);
     }
 }

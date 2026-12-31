@@ -32,6 +32,14 @@ public interface IMasterDataService
 	Task<ProjectTypeTaskTemplateDto> UpdateTaskTemplateAsync(int taskTemplateId, UpdateProjectTypeTaskTemplateRequest request, CancellationToken ct = default);
 	Task DeleteTaskTemplateAsync(int taskTemplateId, CancellationToken ct = default);
 
+	// ---- PROJECT STAGE (Dec 2026): HR's stages per Project Type ----
+	/// <summary>All stages, or one type's, ordered by type then SortOrder.</summary>
+	Task<IReadOnlyList<ProjectTypeStageDto>> GetProjectTypeStagesAsync(int? projectTypeId = null, CancellationToken ct = default);
+	Task<ProjectTypeStageDto> CreateProjectTypeStageAsync(CreateProjectTypeStageRequest request, CancellationToken ct = default);
+	Task<ProjectTypeStageDto> UpdateProjectTypeStageAsync(int stageId, UpdateProjectTypeStageRequest request, CancellationToken ct = default);
+	/// <summary>Fails with a clear error while any project is at this stage.</summary>
+	Task DeleteProjectTypeStageAsync(int stageId, CancellationToken ct = default);
+
 	Task<DepartmentDto> CreateDepartmentAsync(SaveDepartmentRequest request, CancellationToken ct = default);
 	Task<DepartmentDto> UpdateDepartmentAsync(int departmentId, SaveDepartmentRequest request, CancellationToken ct = default);
 

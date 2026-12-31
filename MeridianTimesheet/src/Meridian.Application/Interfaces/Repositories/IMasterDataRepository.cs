@@ -77,6 +77,16 @@ public interface IMasterDataRepository
 	Task AddTaskTemplateAsync(ProjectTypeTaskTemplate template, CancellationToken ct = default);
 	void RemoveTaskTemplate(ProjectTypeTaskTemplate template);
 
+	// ---- PROJECT STAGE (Dec 2026): HR's stages per Project Type ----
+	/// <summary>All stages (or one type's), ordered by type then SortOrder.</summary>
+	Task<IReadOnlyList<ProjectTypeStage>> GetProjectTypeStagesAsync(int? projectTypeId = null, CancellationToken ct = default);
+	/// <summary>Tracked - the service mutates it for updates.</summary>
+	Task<ProjectTypeStage?> GetProjectTypeStageByIdAsync(int stageId, CancellationToken ct = default);
+	Task AddProjectTypeStageAsync(ProjectTypeStage stage, CancellationToken ct = default);
+	void RemoveProjectTypeStage(ProjectTypeStage stage);
+	/// <summary>Names of projects currently at this stage - a stage in use can't be removed.</summary>
+	Task<IReadOnlyList<string>> GetProjectNamesUsingStageAsync(int stageId, CancellationToken ct = default);
+
 	// ---- Project-wise resource allocation (admin reporting) ----
 	/// <summary>Every Project with its EmployeeAllocations loaded (Employee NOT
 	/// loaded) - enough to compute a headcount per project.</summary>

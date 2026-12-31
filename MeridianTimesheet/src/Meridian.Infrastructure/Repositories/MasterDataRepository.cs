@@ -24,6 +24,7 @@ public class MasterDataRepository(MeridianDbContext db) : IMasterDataRepository
 	public async Task<IReadOnlyList<Project>> GetProjectsAsync(CancellationToken ct = default) =>
 		await db.Projects.AsNoTracking()
 			.Include(p => p.ProjectType)
+			.Include(p => p.ProjectStage)
 			.Include(p => p.ProjectLeadEmployee)
 			.Include(p => p.ProjectManagerEmployee)
 			.Include(p => p.DeliveryHeadEmployee)
@@ -102,6 +103,7 @@ public class MasterDataRepository(MeridianDbContext db) : IMasterDataRepository
 	public Task<Project?> GetProjectByIdAsync(int projectId, CancellationToken ct = default) =>
 		db.Projects
 			.Include(p => p.ProjectType)
+			.Include(p => p.ProjectStage)
 			.Include(p => p.ProjectLeadEmployee)
 			.Include(p => p.ProjectManagerEmployee)
 			.Include(p => p.DeliveryHeadEmployee)
@@ -194,6 +196,26 @@ public class MasterDataRepository(MeridianDbContext db) : IMasterDataRepository
 		await db.ProjectTypeTaskTemplates.AddAsync(template, ct);
 
 	public void RemoveTaskTemplate(ProjectTypeTaskTemplate template) => db.ProjectTypeTaskTemplates.Remove(template);
+
+	// ---- PROJECT STAGE (Dec 2026) ----
+
+	public async Task<IReadOnlyList<ProjectTypeStage>> GetProjectTypeStagesAsync(int? projectTypeId = null, CancellationToken ct = default)
+	{
+		var query = db.ProjectTypeStages.AsNoTracking().AsQueryable();
+		if (projectTypeId is int typeId) query = query.Where(s => s.ProjectTypeId == typeId);
+		return await query.OrderBy(s => s.ProjectTypeId).ThenBy(s => s.SortOrder).ThenBy(s => s.Name).ToListAsync(ct);
+	}
+
+	public Task<ProjectTypeStage?> GetProjectTypeStageByIdAsync(int stageId, CancellationToken ct = default) =>
+		db.ProjectTypeStages.FirstOrDefaultAsync(s => s.ProjectTypeStageId == stageId, ct);
+
+	public async Task AddProjectTypeStageAsync(ProjectTypeStage stage, CancellationToken ct = default) =>
+		await db.ProjectTypeStages.AddAsync(stage, ct);
+
+	public void RemoveProjectTypeStage(ProjectTypeStage stage) => db.ProjectTypeStages.Remove(stage);
+
+	public async Task<IReadOnlyList<string>> GetProjectNamesUsingStageAsync(int stageId, CancellationToken ct = default) =>
+		await db.Projects.AsNoTracking().Where(p => p.ProjectStageId == stageId).OrderBy(p => p.Name).Select(p => p.Name).ToListAsync(ct);
 
 	// ---- Project-wise resource allocation ----
 
